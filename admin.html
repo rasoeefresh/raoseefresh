@@ -246,6 +246,9 @@
         <button onclick="switchTab('payment')" id="tab-btn-payment" class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold flex-shrink-0 transition-all flex items-center gap-1.5 text-gray-700 hover:bg-gray-100">
           <span>💳</span><span>Payment & WhatsApp</span>
         </button>
+        <button onclick="switchTab('whatsapp')" id="tab-btn-whatsapp" class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold flex-shrink-0 transition-all flex items-center gap-1.5 text-gray-700 hover:bg-gray-100">
+          <span>💬</span><span>WhatsApp Templates</span>
+        </button>
         <button onclick="switchTab('orders')" id="tab-btn-orders" class="tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold flex-shrink-0 transition-all flex items-center gap-1.5 text-gray-700 hover:bg-gray-100">
           <span>🧾</span><span>Orders (<span id="tab-orders-badge">0</span>)</span>
         </button>
@@ -910,6 +913,39 @@
 
       </div>
 
+    </div>
+
+    <!-- ================= TAB: WHATSAPP MESSAGE TEMPLATES ================= -->
+    <div id="tab-content-whatsapp" class="hidden space-y-6">
+      <div class="bg-gradient-to-r from-emerald-700 via-green-700 to-teal-800 text-white rounded-3xl p-6 sm:p-8 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div class="max-w-2xl">
+          <div class="inline-flex items-center gap-2 bg-white/20 text-white text-[11px] font-black px-3 py-1 rounded-full uppercase tracking-wider mb-2">
+            <span>💬</span><span>WhatsApp Automation &amp; Messaging</span>
+          </div>
+          <h2 class="text-xl sm:text-2xl font-black">WhatsApp Message Templates</h2>
+          <p class="text-xs sm:text-sm text-emerald-100 mt-1">
+            Customize all WhatsApp messages used across the Storefront, Operator Station, Order Tracking, and Admin Portal. Changes sync live to all devices.
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+          <button type="button" onclick="resetAllWhatsAppTemplates()" class="px-4 py-2.5 bg-white/15 hover:bg-white/25 text-white rounded-xl text-xs font-bold border border-white/25 transition-all">
+            ↺ Reset All Defaults
+          </button>
+          <button type="button" onclick="saveWhatsAppTemplates()" class="px-5 py-2.5 bg-white text-emerald-900 hover:bg-emerald-50 rounded-xl text-xs font-black shadow-md transition-all active:scale-95">
+            💾 Save &amp; Sync Templates
+          </button>
+        </div>
+      </div>
+
+      <div id="wa-templates-editor-list" class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <!-- Dynamically populated by populateWhatsAppTemplatesTab() -->
+      </div>
+
+      <div class="flex justify-end">
+        <button type="button" onclick="saveWhatsAppTemplates()" class="px-6 py-3 bg-blinkit-green hover:bg-blinkit-greenHover text-white rounded-2xl text-sm font-black shadow-md transition-all active:scale-95">
+          💾 Save &amp; Sync All WhatsApp Templates
+        </button>
+      </div>
     </div>
 
     <!-- ================= TAB 10: COMPANY & OUTLET SETTINGS ================= -->
@@ -2966,7 +3002,7 @@
 
     // Tabs Switcher
     function switchTab(tabId) {
-      const tabs = ['overview', 'rates', 'items', 'categories', 'banners', 'operations', 'payment', 'orders', 'customers', 'outlet', 'sync'];
+      const tabs = ['overview', 'rates', 'items', 'categories', 'banners', 'operations', 'payment', 'whatsapp', 'orders', 'customers', 'outlet', 'sync'];
       tabs.forEach(t => {
         const content = document.getElementById(`tab-content-${t}`);
         const btn = document.getElementById(`tab-btn-${t}`);
@@ -2988,6 +3024,7 @@
       if (tabId === 'orders') renderAllOrders();
       if (tabId === 'outlet') populateOutletSettings();
       if (tabId === 'banners') renderBannersList();
+      if (tabId === 'whatsapp') populateWhatsAppTemplatesTab();
       if (tabId === 'sync') populateSyncTab();
     }
 
@@ -4954,7 +4991,10 @@
         return;
       }
       const cleanPhone = String(phone).replace(/\D/g, '');
-      const msg = `Hello ${name}! Greeting from Rasoee Fresh Supermarket team. How was your recent grocery delivery experience with us? We'd love your feedback!`;
+      const storeName = currentConfig?.storeName || 'Rasoee Fresh Supermarket';
+      const msg = typeof renderWhatsAppTemplate === 'function'
+        ? renderWhatsAppTemplate('adminFeedback', { customerName: name || 'Customer', storeName }, currentConfig)
+        : `Hello ${name}! Greeting from ${storeName} team. How was your recent grocery delivery experience with us? We'd love your feedback!`;
       window.open(`https://wa.me/${cleanPhone.startsWith('91') ? cleanPhone : '91' + cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
     }
 
@@ -4964,8 +5004,158 @@
         return;
       }
       const cleanPhone = String(phone).replace(/\D/g, '');
-      const msg = `Hello! Regarding your Rasoee Fresh Supermarket order #${orderId}: Your order status is now "${status}". Our dedicated delivery team is actively serving you!`;
+      const storeName = currentConfig?.storeName || 'Rasoee Fresh Supermarket';
+      const msg = typeof renderWhatsAppTemplate === 'function'
+        ? renderWhatsAppTemplate('adminStatusUpdate', { storeName, orderId, status }, currentConfig)
+        : `Hello! Regarding your ${storeName} order #${orderId}: Your order status is now "${status}". Our dedicated delivery team is actively serving you!`;
       window.open(`https://wa.me/${cleanPhone.startsWith('91') ? cleanPhone : '91' + cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+    }
+
+    // ================= WHATSAPP TEMPLATES MANAGER =================
+    const WA_TEMPLATE_META = [
+      {
+        key: 'orderConfirmation',
+        title: '1. Order Confirmation (Checkout)',
+        where: 'Sent when customer completes checkout on Storefront',
+        rows: 12,
+        vars: ['{storeName}', '{orderId}', '{time}', '{paymentStatus}', '{paymentMethod}', '{transactionIdLine}', '{customerBlock}', '{addressType}', '{address}', '{landmarkLine}', '{distanceLine}', '{instructionsLine}', '{itemsList}', '{subtotal}', '{deliveryFee}', '{tipLine}', '{savingsLine}', '{grandTotal}']
+      },
+      {
+        key: 'operatorStatusUpdate',
+        title: '2. Operator Order Status Update',
+        where: 'Sent from Operator Station modal ("WhatsApp" button)',
+        rows: 8,
+        vars: ['{customerName}', '{storeName}', '{orderId}', '{status}', '{riderInfo}', '{giftLine}', '{address}', '{total}', '{paymentMode}', '{trackUrl}']
+      },
+      {
+        key: 'adminStatusUpdate',
+        title: '3. Admin Order Status Update',
+        where: 'Sent from Admin -> Orders table WhatsApp button',
+        rows: 4,
+        vars: ['{storeName}', '{orderId}', '{status}']
+      },
+      {
+        key: 'adminFeedback',
+        title: '4. Admin Customer Feedback Message',
+        where: 'Sent from Admin -> Customers directory WhatsApp button',
+        rows: 4,
+        vars: ['{customerName}', '{storeName}']
+      },
+      {
+        key: 'generalSupport',
+        title: '5. Storefront General Support Chat',
+        where: 'Floating WhatsApp button & support links on Storefront',
+        rows: 3,
+        vars: ['{storeName}']
+      },
+      {
+        key: 'photoOrder',
+        title: '6. Handwritten List / Photo Order',
+        where: 'Photo Order / "Order via WhatsApp" banner on Storefront',
+        rows: 3,
+        vars: ['{storeName}']
+      },
+      {
+        key: 'outOfStockInquiry',
+        title: '7. Product Availability Inquiry',
+        where: '"Ask on WhatsApp" button when search returns no products',
+        rows: 3,
+        vars: ['{storeName}', '{query}']
+      },
+      {
+        key: 'trackOrderSupport',
+        title: '8. Live Order Tracking Support',
+        where: 'WhatsApp help button on Track Order page (track.html)',
+        rows: 3,
+        vars: ['{storeName}', '{orderId}']
+      },
+      {
+        key: 'trackRiderChat',
+        title: '9. Customer to Rider Chat',
+        where: 'WhatsApp Rider button on Track Order page (track.html)',
+        rows: 3,
+        vars: ['{storeName}', '{riderName}', '{orderId}']
+      },
+      {
+        key: 'requestAddress',
+        title: '10. Request Delivery Address',
+        where: '"Ask Friend for Address on WhatsApp" in Address Book',
+        rows: 3,
+        vars: ['{storeName}']
+      }
+    ];
+
+    function populateWhatsAppTemplatesTab() {
+      const container = document.getElementById('wa-templates-editor-list');
+      if (!container) return;
+      const defaults = typeof DEFAULT_WHATSAPP_TEMPLATES !== 'undefined' ? DEFAULT_WHATSAPP_TEMPLATES : {};
+      const currentTpls = (currentConfig && currentConfig.whatsappTemplates) ? currentConfig.whatsappTemplates : {};
+
+      container.innerHTML = WA_TEMPLATE_META.map(meta => {
+        const val = currentTpls[meta.key] != null ? currentTpls[meta.key] : (defaults[meta.key] || '');
+        const varChips = meta.vars.map(v => `<button type="button" onclick="insertWaVar('${meta.key}', '${v}')" class="px-2 py-0.5 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-mono text-[10px] font-bold transition-colors" title="Click to insert ${v}">${v}</button>`).join(' ');
+        return `
+          <div class="bg-white rounded-3xl p-5 border border-gray-200 shadow-xs flex flex-col justify-between space-y-3 ${meta.key === 'orderConfirmation' ? 'lg:col-span-2 border-emerald-300 ring-1 ring-emerald-100' : ''}">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <h3 class="font-black text-sm text-gray-900">${meta.title}</h3>
+                <p class="text-[11px] text-gray-500 font-medium">${meta.where}</p>
+              </div>
+              <button type="button" onclick="resetSingleWhatsAppTemplate('${meta.key}')" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-[11px] font-bold flex-shrink-0">
+                ↺ Default
+              </button>
+            </div>
+            <div class="flex flex-wrap gap-1 items-center">
+              <span class="text-[10px] font-bold text-gray-400 uppercase mr-1">Variables:</span>
+              ${varChips}
+            </div>
+            <textarea id="wa-tpl-${meta.key}" rows="${meta.rows}" class="w-full p-3 rounded-2xl border border-gray-300 focus:border-blinkit-green focus:ring-2 focus:ring-emerald-100 text-xs font-mono leading-relaxed outline-none bg-gray-50 focus:bg-white">${escapeHtml(val)}</textarea>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function insertWaVar(key, varToken) {
+      const ta = document.getElementById(`wa-tpl-${key}`);
+      if (!ta) return;
+      const start = ta.selectionStart || ta.value.length;
+      const end = ta.selectionEnd || ta.value.length;
+      ta.value = ta.value.substring(0, start) + varToken + ta.value.substring(end);
+      ta.focus();
+      ta.selectionStart = ta.selectionEnd = start + varToken.length;
+    }
+
+    function resetSingleWhatsAppTemplate(key) {
+      const defaults = typeof DEFAULT_WHATSAPP_TEMPLATES !== 'undefined' ? DEFAULT_WHATSAPP_TEMPLATES : {};
+      const ta = document.getElementById(`wa-tpl-${key}`);
+      if (ta && defaults[key] != null) {
+        ta.value = defaults[key];
+      }
+    }
+
+    function resetAllWhatsAppTemplates() {
+      if (!confirm('Reset all WhatsApp message templates back to default?')) return;
+      const defaults = typeof DEFAULT_WHATSAPP_TEMPLATES !== 'undefined' ? DEFAULT_WHATSAPP_TEMPLATES : {};
+      WA_TEMPLATE_META.forEach(meta => {
+        const ta = document.getElementById(`wa-tpl-${meta.key}`);
+        if (ta && defaults[meta.key] != null) ta.value = defaults[meta.key];
+      });
+    }
+
+    function saveWhatsAppTemplates() {
+      const updated = {};
+      WA_TEMPLATE_META.forEach(meta => {
+        const ta = document.getElementById(`wa-tpl-${meta.key}`);
+        if (ta) updated[meta.key] = ta.value;
+      });
+      if (typeof updateStoreConfig === 'function') {
+        currentConfig = updateStoreConfig({ whatsappTemplates: updated }) || currentConfig;
+      }
+      if (typeof showToast === 'function') {
+        showToast('✅ All WhatsApp templates saved & synced to cloud!');
+      } else {
+        alert('✅ All WhatsApp templates saved & synced to cloud!');
+      }
     }
 
     // ================= OUTLET & COMPANY SETTINGS LOGIC =================

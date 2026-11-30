@@ -1077,6 +1077,9 @@
     }
 
     // Live Sync with Storage & Firebase
+    let lastKnownOrdersVersion = null;
+    let lastFullOrderFetchAt = 0;
+
     function setupLiveSync() {
       // Pull latest store config from cloud on startup
       if (typeof fetchConfigFromCloud === 'function') {
@@ -1090,12 +1093,25 @@
         }
       });
 
-      // Poll every 30 seconds for new incoming orders ONLY when tab is actively visible
-      setInterval(() => {
-        if (!document.hidden) {
+      // Lightweight 8-second version check (~15 bytes) so new orders arrive almost immediately without wasting Firebase bandwidth
+      setInterval(async () => {
+        if (document.hidden) return;
+        const now = Date.now();
+        if (typeof fetchOrdersVersionFromCloud === 'function') {
+          const ver = await fetchOrdersVersionFromCloud();
+          if (ver && ver !== lastKnownOrdersVersion) {
+            lastKnownOrdersVersion = ver;
+            lastFullOrderFetchAt = now;
+            loadOrders();
+            return;
+          }
+        }
+        // Fallback full check every 45 seconds if no version marker exists yet
+        if (now - lastFullOrderFetchAt > 45000) {
+          lastFullOrderFetchAt = now;
           loadOrders();
         }
-      }, 30000);
+      }, 8000);
 
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
@@ -1824,16 +1840,31 @@
       const status = order.status || 'Confirmed';
       const riderInfo = order.rider?.name ? `with rider *${order.rider.name}* (${order.rider.phone || ''})` : '';
       const recipientName = order.customer?.receiverName || order.customer?.name || 'Customer';
+      const storeName = typeof getStoreConfig === 'function' ? (getStoreConfig().storeName || 'Rasoee Fresh Supermarket') : 'Rasoee Fresh Supermarket';
+      const giftLine = (order.customer?.isFriendOrder && order.customer?.placedByName) ? `🎁 *Gift Order from:* ${order.customer.placedByName}\n` : '';
+      const addressStr = typeof order.customer?.address === 'object'
+        ? `${order.customer.address.flat || ''}, ${order.customer.address.street || ''}`
+        : (order.customer?.flat ? `${order.customer.flat}, ${order.customer.street || ''}` : (order.customer?.address || ''));
+      const paymentMode = (order.payment?.status || '').includes('PAID') ? 'Paid Online' : 'Cash on Delivery';
+      const trackUrl = `${window.location.origin}/track.html`;
 
-      let text = `Namaste ${recipientName}! 🙏\n\n`;
-      text += `Your *${typeof getStoreConfig === 'function' ? (getStoreConfig().storeName || 'Rasoee Fresh Supermarket') : 'Rasoee Fresh Supermarket'}* order *${order.id}* is currently: *${status.toUpperCase()}* ${riderInfo}\n\n`;
-      if (order.customer?.isFriendOrder && order.customer?.placedByName) {
-        text += `🎁 *Gift Order from:* ${order.customer.placedByName}\n`;
+      let text = '';
+      if (typeof renderWhatsAppTemplate === 'function') {
+        text = renderWhatsAppTemplate('operatorStatusUpdate', {
+          customerName: recipientName,
+          storeName,
+          orderId: order.id,
+          status: status.toUpperCase(),
+          riderInfo,
+          giftLine,
+          address: addressStr,
+          total: order.total || 0,
+          paymentMode,
+          trackUrl
+        });
+      } else {
+        text = `Namaste ${recipientName}! 🙏\n\nYour *${storeName}* order *${order.id}* is currently: *${status.toUpperCase()}* ${riderInfo}\n\n${giftLine}📍 *Delivery Address:* ${addressStr}\n💰 *Total Amount:* ₹${order.total || 0} (${paymentMode})\n\n📦 Track live order: ${trackUrl}\n\nThank you for choosing Rasoee Fresh! 🥬`;
       }
-      text += `📍 *Delivery Address:* ${typeof order.customer.address === 'object' ? order.customer.address.flat + ', ' + order.customer.address.street : (order.customer?.flat ? order.customer.flat + ', ' + (order.customer.street || '') : order.customer.address)}\n`;
-      text += `💰 *Total Amount:* ₹${order.total} (${(order.payment?.status || '').includes('PAID') ? 'Paid Online' : 'Cash on Delivery'})\n\n`;
-      text += `📦 Track live order: ${window.location.origin}/track.html\n\n`;
-      text += `Thank you for choosing Rasoee Fresh! 🥬`;
 
       const url = `https://wa.me/91${cleanPhone}?text=${encodeURIComponent(text)}`;
       window.open(url, '_blank');

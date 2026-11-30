@@ -833,18 +833,25 @@
         chatAboutThisOrder();
         return;
       }
+      const cfg = typeof getStoreConfig === 'function' ? getStoreConfig() : {};
+      const storeName = cfg.storeName || 'Rasoee Fresh Supermarket';
       const riderName = activeOrder.rider.name || 'Delivery Partner';
       const riderPhone = String(activeOrder.rider.phone).replace(/\D/g, '');
       const orderId = activeOrder.id || '';
-      const msg = `Hi ${riderName}! I am checking on my delivery for Rasoee Fresh Order #${orderId}. Please let me know once you reach the building.`;
+      const msg = typeof renderWhatsAppTemplate === 'function'
+        ? renderWhatsAppTemplate('trackRiderChat', { storeName, riderName, orderId }, cfg)
+        : `Hi ${riderName}! I am checking on my delivery for ${storeName} Order #${orderId}. Please let me know once you reach the building.`;
       window.open(`https://wa.me/91${riderPhone}?text=${encodeURIComponent(msg)}`, '_blank');
     }
 
     function chatAboutThisOrder() {
       const cfg = typeof getStoreConfig === 'function' ? getStoreConfig() : {};
+      const storeName = cfg.storeName || 'Rasoee Fresh Supermarket';
       const waNumber = String(cfg.whatsappNumber || '919876543210').replace(/\D/g, '');
       const orderId = activeOrder?.id || '';
-      const msg = `Hello Rasoee Fresh team! I need assistance with my live order #${orderId}.`;
+      const msg = typeof renderWhatsAppTemplate === 'function'
+        ? renderWhatsAppTemplate('trackOrderSupport', { storeName, orderId }, cfg)
+        : `Hello ${storeName} team! I need assistance with my live order #${orderId}.`;
       window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`, '_blank');
     }
 

@@ -705,13 +705,16 @@ function renderProducts() {
       ? `We couldn't find anything matching "${state.searchQuery}". Would you like us to arrange it via WhatsApp?`
       : `No items currently listed in this specific category aisle. Tap 'All Items' to view our complete fresh supermarket catalog.`;
     const whatsappQuery = hasSearch ? state.searchQuery : (state.activeCategory || 'fresh grocery items');
+    const waAskMsg = typeof renderWhatsAppTemplate === 'function'
+      ? renderWhatsAppTemplate('outOfStockInquiry', { query: whatsappQuery })
+      : `Hi Rasoee Fresh team, do you have ${whatsappQuery} available?`;
 
     grid.innerHTML = `
       <div class="col-span-full py-16 text-center">
         <div class="w-20 h-20 mx-auto mb-4 bg-amber-50 rounded-full flex items-center justify-center text-3xl">🔍</div>
         <h3 class="text-lg font-bold text-gray-800 mb-1">No products found</h3>
         <p class="text-sm text-gray-500 max-w-sm mx-auto mb-5">${emptySubtext}</p>
-        <button onclick="openWhatsAppChat('Hi Rasoee Fresh team, do you have ${encodeURIComponent(whatsappQuery)} available?')" class="inline-flex items-center gap-2 bg-[#25D366] hover:bg-[#20ba59] text-white px-5 py-2.5 rounded-xl font-semibold text-sm shadow-md transition-transform active:scale-95">
+        <button onclick="openWhatsAppChat('${escapeHtml(waAskMsg).replace(/'/g, "\\'")}')" class="inline-flex items-center gap-2 bg-[#25D366] hover:bg-[#20ba59] text-white px-5 py-2.5 rounded-xl font-semibold text-sm shadow-md transition-transform active:scale-95">
           <svg class="w-5 h-5 fill-current" viewBox="0 0 24 24"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.006c.106.005.249-.04.39.299.144.347.491 1.2.534 1.287.043.087.072.188.014.303-.058.116-.087.188-.173.289l-.26.303c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86.173.086.275.072.376-.044.101-.116.433-.506.549-.68.116-.173.231-.144.39-.086s1.011.477 1.184.564.289.13.332.202c.045.072.045.419-.099.824z"/></svg>
           Ask on WhatsApp
         </button>
@@ -2844,8 +2847,10 @@ function renderAddressBookCards() {
 
 function requestAddressViaWhatsApp() {
   const storeName = state.config?.storeName || 'Rasoee Fresh Supermarket';
-  const text = encodeURIComponent(`Hi! Please send me your complete delivery address and Google Maps location pin so I can send fresh groceries from ${storeName} directly to your doorstep 🛒🥦`);
-  window.open(`https://wa.me/?text=${text}`, '_blank');
+  const rawMsg = typeof renderWhatsAppTemplate === 'function'
+    ? renderWhatsAppTemplate('requestAddress', { storeName })
+    : `Hi! Please send me your complete delivery address so I can send fresh groceries from ${storeName} directly to your doorstep 🛒🥦`;
+  window.open(`https://wa.me/?text=${encodeURIComponent(rawMsg)}`, '_blank');
 }
 
 function importAddressPrompt() {
@@ -3813,53 +3818,60 @@ function confirmUpiPaymentCompleted() {
 }
 
 // 3. Process Completed Order & Send to WhatsApp
-function processOrderCompletion(orderId, summary, customer, paymentDetails) {
+async function processOrderCompletion(orderId, summary, customer, paymentDetails) {
   const dateStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const cfg = typeof getStoreConfig === 'function' ? getStoreConfig() : (state.config || {});
+  const storeName = cfg.storeName || 'Rasoee Fresh Supermarket';
 
-  // Build clean, professional WhatsApp Message
-  let message = `🛒 *NEW ORDER: ${state.config.storeName || 'Rasoee Fresh Supermarket'}*\n`;
-  message += `━━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `🔖 *Order ID:* #${orderId}\n`;
-  message += `⏰ *Time:* ${dateStr} \n\n`;
-
-  message += `💳 *PAYMENT DETAILS:*\n`;
-  message += `• Status: *${paymentDetails.status}*\n`;
-  message += `• Method: ${paymentDetails.method}\n`;
-  if (paymentDetails.paymentId) message += `• Transaction/Ref ID: \`${paymentDetails.paymentId}\`\n\n`;
-
-  message += `📍 *DELIVERY & CONTACT DETAILS:*\n`;
+  const transactionIdLine = paymentDetails.paymentId ? `• Transaction/Ref ID: \`${paymentDetails.paymentId}\`\n` : '';
+  let customerBlock = '';
   if (customer.isFriendOrder) {
-    message += `• 🎁 *ORDER TYPE: DELIVER TO FRIEND*\n`;
-    message += `• Deliver To (Recipient): *${customer.receiverName || customer.name}*\n`;
-    message += `• Recipient Phone: *${customer.receiverPhone || customer.phone}* (📞 Call on Arrival)\n`;
-    message += `• Placed By: ${customer.placedByName || 'Customer'} (${customer.placedByPhone || ''})\n`;
+    customerBlock = `• 🎁 *ORDER TYPE: DELIVER TO FRIEND*\n` +
+      `• Deliver To (Recipient): *${customer.receiverName || customer.name}*\n` +
+      `• Recipient Phone: *${customer.receiverPhone || customer.phone}* (📞 Call on Arrival)\n` +
+      `• Placed By: ${customer.placedByName || 'Customer'} (${customer.placedByPhone || ''})`;
   } else {
-    message += `• Customer Name: *${customer.name}*\n`;
-    if (customer.phone) message += `• Phone: *${customer.phone}*\n`;
+    customerBlock = `• Customer Name: *${customer.name}*` + (customer.phone ? `\n• Phone: *${customer.phone}*` : '');
   }
-  message += `• Address Type: *${customer.tag || 'Home'}*\n`;
-  message += `• Address: ${customer.flat ? customer.flat + ', ' : ''}${customer.street ? customer.street : 'Store Area'}\n`;
-  if (customer.landmark) message += `• Landmark: ${customer.landmark}\n`;
-  if (customer.distanceKm != null) message += `• Distance: *${customer.distanceKm} km from dark store* (Inside 5 km zone)\n`;
-  if (customer.mapUrl) message += `• 📍 GPS Pin: ${customer.mapUrl}\n`;
-  if (customer.instructions) message += `• Instructions: ${customer.instructions}\n\n`;
 
-  message += `🛍️ *ITEMS ORDERED:*\n`;
-  summary.items.forEach((item, idx) => {
-    message += `${idx + 1}. *${item.product.name}* (${item.product.unit})\n`;
-    message += `    Qty: ${item.qty} × ₹${item.product.price} = *₹${item.total}*\n`;
-  });
+  const addressText = `${customer.flat ? customer.flat + ', ' : ''}${customer.street ? customer.street : 'Store Area'}`;
+  const landmarkLine = customer.landmark ? `• Landmark: ${customer.landmark}\n` : '';
+  const distanceLine = customer.distanceKm != null ? `• Distance: *${customer.distanceKm} km from dark store* (Inside 5 km zone)\n` : '';
+  const instructionsLine = customer.instructions ? `• Instructions: ${customer.instructions}\n` : '';
 
-  message += `\n━━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `💰 *BILL SUMMARY:*\n`;
-  message += `• Items Subtotal: ₹${summary.subtotal}\n`;
-  message += `• Delivery Fee: ${summary.deliveryFee === 0 ? 'FREE' : '₹' + summary.deliveryFee}\n`;
-  if (summary.tip > 0) message += `• Rider Tip: ₹${summary.tip}\n`;
-  if (summary.savings > 0) message += `• You Saved: ₹${summary.savings} 🎉\n`;
-  message += `━━━━━━━━━━━━━━━━━━━━━\n`;
-  message += `✨ *GRAND TOTAL: ₹${summary.grandTotal}*\n`;
-  message += `━━━━━━━━━━━━━━━━━━━━━\n\n`;
-  message += `⚡ *Please confirm this order and dispatch from dark store.* Thank you!`;
+  const itemsList = summary.items.map((item, idx) =>
+    `${idx + 1}. *${item.product.name}* (${item.product.unit})\n    Qty: ${item.qty} × ₹${item.product.price} = *₹${item.total}*`
+  ).join('\n');
+
+  const deliveryFeeText = summary.deliveryFee === 0 ? 'FREE' : '₹' + summary.deliveryFee;
+  const tipLine = summary.tip > 0 ? `• Rider Tip: ₹${summary.tip}\n` : '';
+  const savingsLine = summary.savings > 0 ? `• You Saved: ₹${summary.savings} 🎉\n` : '';
+
+  let message = '';
+  if (typeof renderWhatsAppTemplate === 'function') {
+    message = renderWhatsAppTemplate('orderConfirmation', {
+      storeName,
+      orderId,
+      time: dateStr,
+      paymentStatus: paymentDetails.status,
+      paymentMethod: paymentDetails.method,
+      transactionIdLine,
+      customerBlock,
+      addressType: customer.tag || 'Home',
+      address: addressText,
+      landmarkLine,
+      distanceLine,
+      instructionsLine,
+      itemsList,
+      subtotal: summary.subtotal,
+      deliveryFee: deliveryFeeText,
+      tipLine,
+      savingsLine,
+      grandTotal: summary.grandTotal
+    }, cfg);
+  } else {
+    message = `🛒 *NEW ORDER: ${storeName}*\n━━━━━━━━━━━━━━━━━━━━━\n🔖 *Order ID:* #${orderId}\n⏰ *Time:* ${dateStr}\n\n💳 *PAYMENT DETAILS:*\n• Status: *${paymentDetails.status}*\n• Method: ${paymentDetails.method}\n${transactionIdLine}\n📍 *DELIVERY & CONTACT DETAILS:*\n${customerBlock}\n• Address Type: *${customer.tag || 'Home'}*\n• Address: ${addressText}\n${landmarkLine}${distanceLine}${instructionsLine}\n🛍️ *ITEMS ORDERED:*\n${itemsList}\n\n━━━━━━━━━━━━━━━━━━━━━\n💰 *BILL SUMMARY:*\n• Items Subtotal: ₹${summary.subtotal}\n• Delivery Fee: ${deliveryFeeText}\n${tipLine}${savingsLine}━━━━━━━━━━━━━━━━━━━━━\n✨ *GRAND TOTAL: ₹${summary.grandTotal}*\n━━━━━━━━━━━━━━━━━━━━━\n\n⚡ *Please confirm this order and dispatch from dark store.* Thank you!`;
+  }
 
   // Create order tracking record
   const orderRecord = {
@@ -3875,6 +3887,16 @@ function processOrderCompletion(orderId, summary, customer, paymentDetails) {
   saveRecentOrder(orderRecord);
   state.currentTrackingOrder = orderRecord;
 
+  // Ensure cloud order upload completes (up to 1.5s wait) before switching app to WhatsApp on mobile
+  if (typeof syncOrderToCloud === 'function') {
+    try {
+      await Promise.race([
+        syncOrderToCloud(orderRecord),
+        new Promise(resolve => setTimeout(resolve, 1500))
+      ]);
+    } catch (e) {}
+  }
+
   // Clear cart and close drawer
   state.cart = {};
   localStorage.removeItem('Rasoee_cart');
@@ -3886,7 +3908,7 @@ function processOrderCompletion(orderId, summary, customer, paymentDetails) {
   toggleCartDrawer(false);
 
   // Target WhatsApp URL
-  const waNumber = (state.config.whatsappNumber || '919876543210').replace(/\D/g, '');
+  const waNumber = String(cfg.whatsappNumber || state.config.whatsappNumber || '919876543210').replace(/\D/g, '');
   const waUrl = `https://wa.me/${waNumber}?text=${encodeURIComponent(message)}`;
 
   // Open WhatsApp in new tab / app
@@ -3898,15 +3920,21 @@ function processOrderCompletion(orderId, summary, customer, paymentDetails) {
 
 // WhatsApp Customer Support Quick Actions
 function openWhatsAppChat(customMessage = '') {
-  const waNumber = (state.config.whatsappNumber || '919876543210').replace(/\D/g, '');
-  const defaultMsg = customMessage || `Hello Rasoee Fresh Supermarket team, I need help with grocery ordering/delivery.`;
+  const cfg = typeof getStoreConfig === 'function' ? getStoreConfig() : (state.config || {});
+  const waNumber = String(cfg.whatsappNumber || '919876543210').replace(/\D/g, '');
+  const defaultMsg = customMessage || (typeof renderWhatsAppTemplate === 'function'
+    ? renderWhatsAppTemplate('generalSupport', { storeName: cfg.storeName || 'Rasoee Fresh Supermarket' }, cfg)
+    : `Hello Rasoee Fresh Supermarket team, I need help with grocery ordering/delivery.`);
   const url = `https://wa.me/${waNumber}?text=${encodeURIComponent(defaultMsg)}`;
   window.open(url, '_blank');
 }
 
 function openPhotoOrderWhatsApp() {
-  const waNumber = (state.config.whatsappNumber || '919876543210').replace(/\D/g, '');
-  const msg = `Hi Rasoee Fresh! I am sending a photo/text list of groceries I want to order for home delivery. Please check and reply with bill and delivery ETA!`;
+  const cfg = typeof getStoreConfig === 'function' ? getStoreConfig() : (state.config || {});
+  const waNumber = String(cfg.whatsappNumber || '919876543210').replace(/\D/g, '');
+  const msg = typeof renderWhatsAppTemplate === 'function'
+    ? renderWhatsAppTemplate('photoOrder', { storeName: cfg.storeName || 'Rasoee Fresh Supermarket' }, cfg)
+    : `Hi Rasoee Fresh! I am sending a photo/text list of groceries I want to order for home delivery. Please check and reply with bill and delivery ETA!`;
   const url = `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
   window.open(url, '_blank');
 }

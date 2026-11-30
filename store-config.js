@@ -55,6 +55,62 @@ const DEFAULT_BANNERS = [
   }
 ];
 
+const DEFAULT_WHATSAPP_TEMPLATES = {
+  orderConfirmation: `🛒 *NEW ORDER: {storeName}*
+━━━━━━━━━━━━━━━━━━━━━
+🔖 *Order ID:* #{orderId}
+⏰ *Time:* {time}
+
+💳 *PAYMENT DETAILS:*
+• Status: *{paymentStatus}*
+• Method: {paymentMethod}
+{transactionIdLine}
+📍 *DELIVERY & CONTACT DETAILS:*
+{customerBlock}
+• Address Type: *{addressType}*
+• Address: {address}
+{landmarkLine}{distanceLine}{instructionsLine}
+🛍️ *ITEMS ORDERED:*
+{itemsList}
+
+━━━━━━━━━━━━━━━━━━━━━
+💰 *BILL SUMMARY:*
+• Items Subtotal: ₹{subtotal}
+• Delivery Fee: {deliveryFee}
+{tipLine}{savingsLine}━━━━━━━━━━━━━━━━━━━━━
+✨ *GRAND TOTAL: ₹{grandTotal}*
+━━━━━━━━━━━━━━━━━━━━━
+
+⚡ *Please confirm this order and dispatch from dark store.* Thank you!`,
+
+  operatorStatusUpdate: `Namaste {customerName}! 🙏
+
+Your *{storeName}* order *{orderId}* is currently: *{status}* {riderInfo}
+
+{giftLine}📍 *Delivery Address:* {address}
+💰 *Total Amount:* ₹{total} ({paymentMode})
+
+📦 Track live order: {trackUrl}
+
+Thank you for choosing Rasoee Fresh! 🥬`,
+
+  adminStatusUpdate: `Hello! Regarding your {storeName} order #{orderId}: Your order status is now "{status}". Our dedicated delivery team is actively serving you!`,
+
+  adminFeedback: `Hello {customerName}! Greeting from {storeName} team. How was your recent grocery delivery experience with us? We'd love your feedback!`,
+
+  generalSupport: `Hello {storeName} team, I need help with grocery ordering/delivery.`,
+
+  photoOrder: `Hi {storeName}! I am sending a photo/text list of groceries I want to order for home delivery. Please check and reply with bill and delivery ETA!`,
+
+  outOfStockInquiry: `Hi {storeName} team, do you have {query} available?`,
+
+  trackOrderSupport: `Hello {storeName} team! I need assistance with my live order #{orderId}.`,
+
+  trackRiderChat: `Hi {riderName}! I am checking on my delivery for {storeName} Order #{orderId}. Please let me know once you reach the building.`,
+
+  requestAddress: `Hi! Please send me your complete delivery address so I can send fresh groceries from {storeName} directly to your doorstep 🛒🥦`
+};
+
 const DEFAULT_CONFIG = {
   // Company & Outlet Identity
   companyName: "Rasoee Fresh Retail Private Limited",
@@ -162,7 +218,10 @@ const DEFAULT_CONFIG = {
     customGatewayUrl: "", // Custom REST endpoint
     otpLength: 6,         // Standard 6 digits for Indian carrier SMS
     otpExpiryMinutes: 10
-  }
+  },
+
+  // Customizable WhatsApp Message Templates
+  whatsappTemplates: { ...DEFAULT_WHATSAPP_TEMPLATES }
 };
 
 // Retrieve configuration with local storage override
@@ -185,7 +244,8 @@ function getStoreConfig() {
         outletAddress: { ...DEFAULT_CONFIG.outletAddress, ...(parsed.outletAddress || {}) },
         cloudSync: { ...DEFAULT_CONFIG.cloudSync, ...(parsed.cloudSync || {}) },
         security: { ...DEFAULT_CONFIG.security, ...(parsed.security || {}) },
-        smsGateway: { ...DEFAULT_CONFIG.smsGateway, ...(parsed.smsGateway || {}) }
+        smsGateway: { ...DEFAULT_CONFIG.smsGateway, ...(parsed.smsGateway || {}) },
+        whatsappTemplates: { ...DEFAULT_WHATSAPP_TEMPLATES, ...(parsed.whatsappTemplates || {}) }
       };
     }
   } catch (e) {
@@ -202,6 +262,7 @@ function updateStoreConfig(newConfig) {
       ...newConfig,
       deliveryZone: { ...current.deliveryZone, ...(newConfig.deliveryZone || {}) },
       payment: { ...current.payment, ...(newConfig.payment || {}) },
+      whatsappTemplates: { ...(current.whatsappTemplates || DEFAULT_WHATSAPP_TEMPLATES), ...(newConfig.whatsappTemplates || {}) },
       outletAddress: { ...current.outletAddress, ...(newConfig.outletAddress || {}) },
       cloudSync: { ...current.cloudSync, ...(newConfig.cloudSync || {}) },
       security: { ...current.security, ...(newConfig.security || {}) },
@@ -1259,6 +1320,9 @@ if (typeof window !== "undefined") {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { 
     DEFAULT_CONFIG, 
+    DEFAULT_WHATSAPP_TEMPLATES,
+    renderWhatsAppTemplate,
+    fetchOrdersVersionFromCloud,
     DEFAULT_CATEGORIES, 
     DEFAULT_BANNERS, 
     getStoreConfig, 
@@ -1397,13 +1461,34 @@ async function syncOrderToCloud(order) {
     const res = await fetch(`${CLOUD_RTDB_BASE}/orders/${encodeURIComponent(order.id)}.json`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(order)
+      body: JSON.stringify(order),
+      keepalive: true
     });
+    if (res.ok) {
+      // Touch tiny ~15-byte orders_version node so Operator Station detects new orders immediately with minimal bandwidth
+      fetch(`${CLOUD_RTDB_BASE}/orders_version.json`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Date.now()),
+        keepalive: true
+      }).catch(() => {});
+    }
     return res.ok;
   } catch (e) {
     console.warn("syncOrderToCloud error:", e);
     return false;
   }
+}
+
+async function fetchOrdersVersionFromCloud() {
+  try {
+    const res = await fetch(`${CLOUD_RTDB_BASE}/orders_version.json?_t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const val = await res.json();
+      return val ? String(val) : null;
+    }
+  } catch (e) {}
+  return null;
 }
 
 function normalizeCustomerPhone(phone) {
@@ -1950,8 +2035,30 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function renderWhatsAppTemplate(templateKey, vars = {}, configOverride = null) {
+  const cfg = configOverride || (typeof getStoreConfig === 'function' ? getStoreConfig() : DEFAULT_CONFIG);
+  const templates = cfg?.whatsappTemplates || DEFAULT_WHATSAPP_TEMPLATES;
+  let tpl = templates[templateKey];
+  if (typeof tpl !== 'string' || !tpl.trim()) {
+    tpl = DEFAULT_WHATSAPP_TEMPLATES[templateKey] || '';
+  }
+  const mergedVars = {
+    storeName: cfg?.storeName || 'Rasoee Fresh Supermarket',
+    ...vars
+  };
+  let output = tpl.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, key) => {
+    return Object.prototype.hasOwnProperty.call(mergedVars, key) && mergedVars[key] != null
+      ? String(mergedVars[key])
+      : '';
+  });
+  return output.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 // Auto-run initialization and global exports
 if (typeof window !== "undefined") {
+  window.DEFAULT_WHATSAPP_TEMPLATES = DEFAULT_WHATSAPP_TEMPLATES;
+  window.renderWhatsAppTemplate = renderWhatsAppTemplate;
+  window.fetchOrdersVersionFromCloud = fetchOrdersVersionFromCloud;
   window.escapeHtml = escapeHtml;
   window.calculateDistanceKm = calculateDistanceKm;
   window.normalizeImageUrl = normalizeImageUrl;
@@ -1985,6 +2092,9 @@ if (typeof window !== "undefined") {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { 
     DEFAULT_CONFIG, 
+    DEFAULT_WHATSAPP_TEMPLATES,
+    renderWhatsAppTemplate,
+    fetchOrdersVersionFromCloud,
     DEFAULT_CATEGORIES, 
     DEFAULT_BANNERS, 
     getStoreConfig, 
