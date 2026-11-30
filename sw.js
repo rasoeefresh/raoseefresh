@@ -1,9 +1,9 @@
 /**
- * Rasoee Fresh Supermarket - Service Worker (v9)
- * Network-first for HTML pages and real-time bypass for Firebase and images,
+ * Rasoee Fresh Supermarket - Service Worker (v10)
+ * Network-first for HTML/JS/JSON and real-time bypass for Firebase and images,
  * ensuring catalog updates, live images, and multi-device order sync occur instantaneously.
  */
-const CACHE_NAME = 'rasoee-fresh-v9';
+const CACHE_NAME = 'rasoee-fresh-v10';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -64,8 +64,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests (HTML pages): Network-first with cache fallback
-  if (event.request.mode === 'navigate') {
+  // HTML & JS assets: Network-first so deployments take effect immediately on reload
+  if (event.request.mode === 'navigate' || url.endsWith('.js') || url.endsWith('.html')) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
@@ -80,7 +80,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Static Local Assets: Stale-while-revalidate
+  // Other Static Local Assets (icons, svgs): Stale-while-revalidate
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
       const fetchPromise = fetch(event.request)

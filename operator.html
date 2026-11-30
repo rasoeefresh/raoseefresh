@@ -33,7 +33,7 @@
   </script>
 
   <!-- Store Configuration -->
-  <script src="store-config.js"></script>
+  <script src="store-config.js?v=10"></script>
 
   <style>
     @media print {
@@ -1059,8 +1059,10 @@
       // Check if any brand new orders arrived
       let newOrderDetected = null;
       allOrders.forEach(o => {
+        if (!o || !o.id) return;
+        const st = String(o.status || '').toLowerCase();
         if (!lastSeenOrderIds.has(o.id)) {
-          if (lastSeenOrderIds.size > 0 && !(o.status || '').toLowerCase().includes('deliver') && !(o.status || '').toLowerCase().includes('cancel')) {
+          if (lastSeenOrderIds.size > 0 && !st.includes('deliver') && !st.includes('cancel')) {
             newOrderDetected = o;
           }
           lastSeenOrderIds.add(o.id);
@@ -1072,6 +1074,7 @@
         showOrderAlertToast(newOrderDetected);
       }
 
+      lastFullOrderFetchAt = Date.now();
       updateMetrics();
       renderOrders();
     }
@@ -1081,6 +1084,13 @@
     let lastFullOrderFetchAt = 0;
 
     function setupLiveSync() {
+      // Ensure any active Service Worker checks for updates immediately
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(regs => {
+          regs.forEach(r => r.update().catch(() => {}));
+        }).catch(() => {});
+      }
+
       // Pull latest store config from cloud on startup
       if (typeof fetchConfigFromCloud === 'function') {
         fetchConfigFromCloud().catch(() => {});
@@ -1106,8 +1116,8 @@
             return;
           }
         }
-        // Fallback full check every 45 seconds if no version marker exists yet
-        if (now - lastFullOrderFetchAt > 45000) {
+        // Fallback full check every 15 seconds if no version marker exists yet
+        if (!lastKnownOrdersVersion && now - lastFullOrderFetchAt > 15000) {
           lastFullOrderFetchAt = now;
           loadOrders();
         }
@@ -1120,40 +1130,43 @@
       });
     }
 
-    function refreshOrders() {
-      loadOrders();
-      const btn = event?.currentTarget;
+    async function refreshOrders() {
+      const btn = typeof event !== 'undefined' ? event?.currentTarget : null;
       if (btn) {
-        btn.classList.add('scale-95');
-        setTimeout(() => btn.classList.remove('scale-95'), 200);
+        btn.classList.add('scale-95', 'opacity-75');
+      }
+      await loadOrders();
+      if (btn) {
+        setTimeout(() => btn.classList.remove('scale-95', 'opacity-75'), 250);
       }
     }
 
     // Metrics Calculation
     function updateMetrics() {
-      const total = allOrders.length;
-      const countNew = allOrders.filter(o => {
-        const s = (o.status || 'Confirmed').toLowerCase();
+      const validOrders = allOrders.filter(Boolean);
+      const total = validOrders.length;
+      const countNew = validOrders.filter(o => {
+        const s = String(o.status || 'Confirmed').toLowerCase();
         return (s.includes('confirm') || s.includes('received') || s.includes('placed') || s.includes('pending')) && !s.includes('pack') && !s.includes('out') && !s.includes('deliver') && !s.includes('cancel');
       }).length;
 
-      const countPacking = allOrders.filter(o => {
-        const s = (o.status || '').toLowerCase();
+      const countPacking = validOrders.filter(o => {
+        const s = String(o.status || '').toLowerCase();
         return (s.includes('pack') || s.includes('ready')) && !s.includes('out') && !s.includes('deliver') && !s.includes('cancel');
       }).length;
 
-      const countDispatched = allOrders.filter(o => {
-        const s = (o.status || '').toLowerCase();
+      const countDispatched = validOrders.filter(o => {
+        const s = String(o.status || '').toLowerCase();
         return (s.includes('out') || s.includes('dispatch') || s.includes('transit')) && !s.includes('deliver') && !s.includes('cancel');
       }).length;
 
-      const countDelivered = allOrders.filter(o => {
-        const s = (o.status || '').toLowerCase();
+      const countDelivered = validOrders.filter(o => {
+        const s = String(o.status || '').toLowerCase();
         return s.includes('deliver') && !s.includes('out') && !s.includes('cancel');
       }).length;
 
-      const countCancelled = allOrders.filter(o => {
-        const s = (o.status || '').toLowerCase();
+      const countCancelled = validOrders.filter(o => {
+        const s = String(o.status || '').toLowerCase();
         return s.includes('cancel') || s.includes('reject');
       }).length;
 
