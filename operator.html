@@ -694,6 +694,14 @@
     let lastSeenOrderIds = new Set();
     let audioContext = null;
 
+    function isOrderOnlinePaid(order) {
+      const pStatus = String(order?.payment?.status || '').toUpperCase();
+      const pMethod = String(order?.payment?.method || '').toLowerCase();
+      if (pStatus.includes('PAID')) return true;
+      if (pMethod.includes('direct upi') || pMethod.includes('online')) return true;
+      return false;
+    }
+
     function getOrderTimestamp(o) {
       if (!o) return 0;
       const t = o.timestamp || o.date || o.createdAt || o.updatedAt;
@@ -1452,7 +1460,7 @@
               addressStr += ` (${order.customer.distanceKm} km)`;
             }
 
-            const isOnlinePaid = String(order.payment?.status || '').toUpperCase().includes('PAID') || String(order.payment?.method || '').toLowerCase().includes('upi');
+            const isOnlinePaid = isOrderOnlinePaid(order);
 
             const itemsSummary = rawItems.map(i => {
               const name = i?.product?.name || i?.name || 'Item';
@@ -1694,7 +1702,7 @@
       document.getElementById('rider-saved-feedback').classList.add('hidden');
 
       // Populate Total & Payment & UTR block
-      const isOnline = (order.payment?.status || '').includes('PAID') || (order.payment?.method || '').toLowerCase().includes('upi');
+      const isOnline = isOrderOnlinePaid(order);
       const utr = order.payment?.utr || order.payment?.paymentId || '';
       document.getElementById('modal-payment-status').textContent = isOnline ? 'Online Paid (Direct UPI QR)' : 'Cash on Delivery (COD)';
       document.getElementById('modal-order-total').textContent = `₹${order.total || 0}`;
@@ -1994,7 +2002,7 @@
       document.getElementById('print-timestamp').textContent = new Date(order.timestamp || Date.now()).toLocaleString('en-IN');
       document.getElementById('print-status').textContent = (order.status || 'CONFIRMED').toUpperCase();
       
-      const isOnline = (order.payment?.status || '').includes('PAID') || (order.payment?.method || '').toLowerCase().includes('upi');
+      const isOnline = isOrderOnlinePaid(order);
       document.getElementById('print-payment').textContent = isOnline ? 'ONLINE PAID (DIRECT UPI QR)' : 'CASH ON DELIVERY (COLLECT CASH)';
       
       const isFriend = !!(order.customer?.isFriendOrder || order.customer?.tag === 'Friend');
