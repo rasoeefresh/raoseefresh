@@ -33,7 +33,7 @@
   </script>
 
   <!-- Store Configuration -->
-  <script src="store-config.js?v=10"></script>
+  <script src="store-config.js?v=11"></script>
 
   <style>
     @media print {
@@ -199,6 +199,9 @@
               <span class="font-black text-lg sm:text-xl text-slate-900 js-store-name">Rasoee Fresh</span>
               <span class="bg-emerald-100 text-emerald-900 text-[10px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">
                 Operator Station
+              </span>
+              <span id="cloud-sync-pill" class="bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                <span>🟡</span><span>Connecting Cloud...</span>
               </span>
             </div>
             <p class="text-[11px] sm:text-xs text-slate-500 font-medium">Order Picking, Packing &amp; Dispatch Terminal</p>
@@ -369,7 +372,7 @@
           </div>
 
           <!-- Manual Refresh Button -->
-          <button onclick="loadOrders()" title="Refresh Orders" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-black text-xs transition-all shadow-2xs active:scale-95 flex items-center gap-1 cursor-pointer">
+          <button onclick="loadOrders(true)" title="Refresh Orders" class="px-3 py-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-black text-xs transition-all shadow-2xs active:scale-95 flex items-center gap-1 cursor-pointer">
             <span>🔄</span>
             <span class="hidden sm:inline">Refresh</span>
           </button>
@@ -1015,11 +1018,45 @@
       }
     }
 
-    // Orders Loading & Processing with Cloud RTDB Sync
-    async function loadOrders() {
+    function getCloudRtdbBase() {
+      try {
+        const cfg = typeof getStoreConfig === 'function' ? getStoreConfig() : currentConfig;
+        const raw = cfg?.cloudSync?.firebaseUrl;
+        if (raw && typeof raw === 'string' && raw.includes('firebase')) {
+          return raw.trim().replace(/\/$/, '') + '/store_live_data';
+        }
+      } catch (e) {}
+      return 'https://rasoee-fresh-default-rtdb.asia-southeast1.firebasedatabase.app/store_live_data';
+    }
+
+    function setCloudSyncPill(state, text) {
+      const pill = document.getElementById('cloud-sync-pill');
+      if (!pill) return;
+      if (state === 'ok') {
+        pill.className = 'bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1';
+        pill.innerHTML = `<span>🟢</span><span>${escapeHtml(text)}</span>`;
+      } else if (state === 'err') {
+        pill.className = 'bg-rose-50 text-rose-800 border border-rose-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1';
+        pill.innerHTML = `<span>🔴</span><span>${escapeHtml(text)}</span>`;
+      } else {
+        pill.className = 'bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1';
+        pill.innerHTML = `<span>🟡</span><span>${escapeHtml(text)}</span>`;
+      }
+    }
+
+    let isLoadingOrders = false;
+    let initialLoadDone = false;
+
+    // Orders Loading & Processing — Cloud-First Source of Truth
+    async function loadOrders(forceCloud = false) {
+      if (isLoadingOrders && !forceCloud) return;
+      isLoadingOrders = true;
+      setCloudSyncPill('syncing', 'Syncing Cloud...');
+
       let localOrders = [];
       try {
-        localOrders = JSON.parse(localStorage.getItem('Rasoee_orders') || '[]');
+        const parsed = JSON.parse(localStorage.getItem('Rasoee_orders') || '[]');
+        if (Array.isArray(parsed)) localOrders = parsed.filter(o => o && o.id);
       } catch (e) {
         localOrders = [];
       }
@@ -1028,46 +1065,84 @@
         syncAllLocalCustomersToCloud().catch(() => {});
       }
 
-      // Multi-device Cloud RTDB live sync
-      if (typeof fetchOrdersFromCloud === 'function') {
-        try {
-          const cloudOrders = await fetchOrdersFromCloud();
-          if (Array.isArray(cloudOrders) && cloudOrders.length > 0) {
-            const orderMap = new Map();
-            localOrders.forEach(o => { if (o && o.id) orderMap.set(o.id, o); });
-            cloudOrders.forEach(co => {
-              if (co && co.id) {
-                const ex = orderMap.get(co.id);
-                if (!ex || (co.updatedAt || co.timestamp || '') >= (ex.updatedAt || ex.timestamp || '')) {
-                  orderMap.set(co.id, co);
-                }
-              }
-            });
-            allOrders = Array.from(orderMap.values()).sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
-            localStorage.setItem('Rasoee_orders', JSON.stringify(allOrders));
-          } else {
-            allOrders = localOrders;
+      const cloudBase = getCloudRtdbBase();
+      let cloudFetchedOk = false;
+      let cloudOrders = [];
+      let cloudErrMsg = '';
+
+      try {
+        const res = await fetch(`${cloudBase}/orders.json?_t=${Date.now()}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          cloudFetchedOk = true;
+          if (data && typeof data === 'object') {
+            const list = Array.isArray(data) ? data : Object.values(data);
+            cloudOrders = list.filter(o => o && o.id);
           }
-        } catch (err) {
-          console.warn("Operator cloud orders fetch error:", err);
-          allOrders = localOrders;
+        } else {
+          cloudErrMsg = `HTTP ${res.status}`;
         }
-      } else {
-        allOrders = localOrders;
+      } catch (err) {
+        cloudErrMsg = err?.message || 'Network Error';
+        console.warn("Operator cloud orders fetch error:", err);
       }
 
-      // Check if any brand new orders arrived
+      if (cloudFetchedOk) {
+        // Cloud is authoritative source of truth so all browsers (Brave, Edge, Chrome) match 100%
+        const orderMap = new Map();
+        cloudOrders.forEach(co => {
+          if (co && co.id) orderMap.set(String(co.id), co);
+        });
+
+        // Merge any newer local updates or local-only orders not yet in cloud, and push them up
+        const toPushUp = [];
+        localOrders.forEach(lo => {
+          if (!lo || !lo.id) return;
+          const idKey = String(lo.id);
+          const existingCloud = orderMap.get(idKey);
+          if (!existingCloud) {
+            // Local-only order not yet in Cloud RTDB — keep & push it up so other browsers see it too
+            orderMap.set(idKey, lo);
+            toPushUp.push(lo);
+          } else {
+            const localTime = String(lo.updatedAt || lo.timestamp || '');
+            const cloudTime = String(existingCloud.updatedAt || existingCloud.timestamp || '');
+            if (localTime > cloudTime) {
+              orderMap.set(idKey, lo);
+              toPushUp.push(lo);
+            }
+          }
+        });
+
+        if (toPushUp.length > 0 && typeof syncOrderToCloud === 'function') {
+          toPushUp.forEach(o => syncOrderToCloud(o).catch(() => {}));
+        }
+
+        allOrders = Array.from(orderMap.values()).sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
+        try {
+          localStorage.setItem('Rasoee_orders', JSON.stringify(allOrders));
+        } catch (e) {}
+
+        const timeLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        setCloudSyncPill('ok', `Cloud Live • ${allOrders.length} orders • ${timeLabel}`);
+      } else {
+        allOrders = localOrders.sort((a, b) => getOrderTimestamp(b) - getOrderTimestamp(a));
+        setCloudSyncPill('err', `Cloud Offline (${cloudErrMsg}) • Local: ${allOrders.length}`);
+      }
+
+      // Check if any brand new orders arrived since initial load
       let newOrderDetected = null;
       allOrders.forEach(o => {
         if (!o || !o.id) return;
         const st = String(o.status || '').toLowerCase();
         if (!lastSeenOrderIds.has(o.id)) {
-          if (lastSeenOrderIds.size > 0 && !st.includes('deliver') && !st.includes('cancel')) {
+          if (initialLoadDone && !st.includes('deliver') && !st.includes('cancel')) {
             newOrderDetected = o;
           }
           lastSeenOrderIds.add(o.id);
         }
       });
+      initialLoadDone = true;
 
       if (newOrderDetected) {
         playNewOrderChime();
@@ -1075,12 +1150,14 @@
       }
 
       lastFullOrderFetchAt = Date.now();
+      isLoadingOrders = false;
       updateMetrics();
       renderOrders();
     }
 
-    // Live Sync with Storage & Firebase
+    // Live Sync with Storage & Firebase (Lightweight 5s version check + 15s shallow key check)
     let lastKnownOrdersVersion = null;
+    let lastKnownShallowCount = null;
     let lastFullOrderFetchAt = 0;
 
     function setupLiveSync() {
@@ -1103,25 +1180,44 @@
         }
       });
 
-      // Lightweight 8-second version check (~15 bytes) so new orders arrive almost immediately without wasting Firebase bandwidth
+      const cloudBase = getCloudRtdbBase();
+
+      // Poll every 5 seconds: ~15-byte orders_version check, plus ~200-byte shallow keys check every 15s
       setInterval(async () => {
-        if (document.hidden) return;
+        if (document.hidden || isLoadingOrders) return;
         const now = Date.now();
-        if (typeof fetchOrdersVersionFromCloud === 'function') {
-          const ver = await fetchOrdersVersionFromCloud();
-          if (ver && ver !== lastKnownOrdersVersion) {
-            lastKnownOrdersVersion = ver;
-            lastFullOrderFetchAt = now;
-            loadOrders();
-            return;
+        try {
+          const vRes = await fetch(`${cloudBase}/orders_version.json?_t=${now}`, { cache: 'no-store' });
+          if (vRes.ok) {
+            const ver = await vRes.json();
+            const verStr = ver ? String(ver) : null;
+            if (verStr && verStr !== lastKnownOrdersVersion) {
+              lastKnownOrdersVersion = verStr;
+              await loadOrders();
+              return;
+            }
           }
+        } catch (e) {}
+
+        // Every 15 seconds, check shallow order IDs (catches orders placed from any older client/page!)
+        if (now - lastFullOrderFetchAt > 15000) {
+          try {
+            const sRes = await fetch(`${cloudBase}/orders.json?shallow=true&_t=${now}`, { cache: 'no-store' });
+            if (sRes.ok) {
+              const sData = await sRes.json();
+              const keys = sData && typeof sData === 'object' ? Object.keys(sData) : [];
+              const hasUnknownKey = keys.some(k => !lastSeenOrderIds.has(k));
+              if (hasUnknownKey || (lastKnownShallowCount !== null && keys.length !== lastKnownShallowCount)) {
+                lastKnownShallowCount = keys.length;
+                await loadOrders();
+                return;
+              }
+              lastKnownShallowCount = keys.length;
+              lastFullOrderFetchAt = now;
+            }
+          } catch (e) {}
         }
-        // Fallback full check every 15 seconds if no version marker exists yet
-        if (!lastKnownOrdersVersion && now - lastFullOrderFetchAt > 15000) {
-          lastFullOrderFetchAt = now;
-          loadOrders();
-        }
-      }, 8000);
+      }, 5000);
 
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
@@ -1135,7 +1231,7 @@
       if (btn) {
         btn.classList.add('scale-95', 'opacity-75');
       }
-      await loadOrders();
+      await loadOrders(true);
       if (btn) {
         setTimeout(() => btn.classList.remove('scale-95', 'opacity-75'), 250);
       }

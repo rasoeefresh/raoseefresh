@@ -1,9 +1,9 @@
 /**
- * Rasoee Fresh Supermarket - Service Worker (v10)
+ * Rasoee Fresh Supermarket - Service Worker (v11)
  * Network-first for HTML/JS/JSON and real-time bypass for Firebase and images,
  * ensuring catalog updates, live images, and multi-device order sync occur instantaneously.
  */
-const CACHE_NAME = 'rasoee-fresh-v10';
+const CACHE_NAME = 'rasoee-fresh-v11';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
