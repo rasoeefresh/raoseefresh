@@ -1556,6 +1556,18 @@ async function syncPendingOrdersToCloud() {
   }
 }
 
+async function fetchSingleOrderFromCloud(orderId) {
+  if (!orderId) return null;
+  try {
+    const res = await fetch(`${CLOUD_RTDB_BASE}/orders/${encodeURIComponent(orderId)}.json?_t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.id) return data;
+    }
+  } catch (e) {}
+  return null;
+}
+
 async function fetchOrdersVersionFromCloud() {
   try {
     const res = await fetch(`${CLOUD_RTDB_BASE}/orders_version.json?_t=${Date.now()}`, { cache: 'no-store' });
@@ -2147,6 +2159,7 @@ if (typeof window !== "undefined") {
   window.syncOrderToCloud = syncOrderToCloud;
   window.syncPendingOrdersToCloud = syncPendingOrdersToCloud;
   window.fetchOrdersFromCloud = fetchOrdersFromCloud;
+  window.fetchSingleOrderFromCloud = fetchSingleOrderFromCloud;
   window.syncCustomerToCloud = syncCustomerToCloud;
   window.fetchCustomerFromCloud = fetchCustomerFromCloud;
   window.fetchAllCustomersFromCloud = fetchAllCustomersFromCloud;

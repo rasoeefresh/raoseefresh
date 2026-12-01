@@ -2389,7 +2389,7 @@
   </div> <!-- End #admin-app-container -->
 
   <!-- Scripts -->
-  <script src="store-config.js?v=13"></script>
+  <script src="store-config.js?v=15"></script>
   <script src="sms-service.js"></script>
   <script src="products.js"></script>
   <script>
@@ -4604,47 +4604,57 @@
       updateOrderStatus(orderId, next);
     }
 
-    function updateOrderStatus(orderId, newStatus) {
+    async function updateOrderStatus(orderId, newStatus) {
       const order = ordersList.find(o => o.id === orderId);
       if (order) {
-        if (order.status === 'Delivered' && newStatus !== 'Delivered') {
+        if (String(order.status || '') === 'Delivered' && newStatus !== 'Delivered') {
           alert("🔒 This order has already been marked 'Delivered'. It cannot be reverted to an earlier stage.");
           renderAllOrders();
           return;
         }
         order.status = newStatus;
         order.updatedAt = new Date().toISOString();
-        localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
-        if (typeof syncOrderToCloud === 'function') {
-          syncOrderToCloud(order);
+        try {
+          localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
+        } catch (e) {
+          console.warn("Admin localStorage save warning:", e);
         }
         updateKpis();
         renderAllOrders();
+
+        if (activeAdminModalOrderId === orderId) {
+          updateAdminModalContent(order);
+        }
 
         // Broadcast storage event for real-time customer app syncing
         try {
           window.dispatchEvent(new Event('storage'));
         } catch (e) {}
 
-        if (activeAdminModalOrderId === orderId) {
-          updateAdminModalContent(order);
+        if (typeof syncOrderToCloud === 'function') {
+          const ok = await syncOrderToCloud(order);
+          if (typeof showToast === 'function') {
+            showToast(ok ? `✅ Order #${order.id} updated to "${newStatus}" & synced!` : `⚠️ Order updated locally (Cloud sync failed)`);
+          }
         }
       }
     }
 
-    function updateOrderRider(orderId, riderName) {
+    async function updateOrderRider(orderId, riderName) {
       const order = ordersList.find(o => o.id === orderId);
       if (order) {
         if (!order.rider) order.rider = {};
         order.rider.name = riderName;
         order.updatedAt = new Date().toISOString();
-        localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
-        if (typeof syncOrderToCloud === 'function') {
-          syncOrderToCloud(order);
-        }
+        try {
+          localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
+        } catch (e) {}
         try {
           window.dispatchEvent(new Event('storage'));
         } catch (e) {}
+        if (typeof syncOrderToCloud === 'function') {
+          await syncOrderToCloud(order);
+        }
       }
     }
 
@@ -4809,7 +4819,7 @@
       updateOrderStatus(activeAdminModalOrderId, newStatus);
     }
 
-    function saveAdminModalRider() {
+    async function saveAdminModalRider() {
       if (!activeAdminModalOrderId) return;
       const order = ordersList.find(o => o.id === activeAdminModalOrderId);
       if (!order) return;
@@ -4819,14 +4829,17 @@
 
       order.rider = { name, phone, vehicle, allottedAt: new Date().toISOString() };
       order.updatedAt = new Date().toISOString();
-      localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
+      try {
+        localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
+      } catch (e) {}
+      let ok = true;
       if (typeof syncOrderToCloud === 'function') {
-        syncOrderToCloud(order);
+        ok = await syncOrderToCloud(order);
       }
       try {
         window.dispatchEvent(new Event('storage'));
       } catch (e) {}
-      alert(`Updated delivery partner for Order #${order.id}! ✓`);
+      alert(ok ? `Updated delivery partner for Order #${order.id} & synced to cloud! ✓` : `Updated locally for Order #${order.id} (Cloud sync failed)`);
       renderAllOrders();
     }
 

@@ -33,7 +33,7 @@
   </script>
 
   <!-- Store Configuration -->
-  <script src="store-config.js?v=13"></script>
+  <script src="store-config.js?v=15"></script>
 
   <style>
     @media print {
@@ -1601,17 +1601,27 @@
       } catch (e) {}
     }
 
-    function saveOrdersToStorage(orderToSync = null) {
-      localStorage.setItem('Rasoee_orders', JSON.stringify(allOrders));
+    async function saveOrdersToStorage(orderToSync = null) {
+      try {
+        localStorage.setItem('Rasoee_orders', JSON.stringify(allOrders));
+      } catch (e) {
+        console.warn("localStorage save warning:", e);
+      }
       updateMetrics();
 
       const target = orderToSync || (activeModalOrderId ? allOrders.find(o => o.id === activeModalOrderId) : null);
       if (target) {
         target.updatedAt = new Date().toISOString();
         if (typeof syncOrderToCloud === 'function') {
-          syncOrderToCloud(target);
+          try {
+            return await syncOrderToCloud(target);
+          } catch (e) {
+            console.warn("syncOrderToCloud error:", e);
+            return false;
+          }
         }
       }
+      return true;
     }
 
     // Open Packing & Dispatch Checklist Modal
@@ -1710,8 +1720,9 @@
       const utrBlock = document.getElementById('modal-upi-utr-block');
       const utrVal = document.getElementById('modal-upi-utr-value');
       const verifyBtn = document.getElementById('modal-verify-upi-btn');
+      const hasRealUtr = Boolean(utr && !String(utr).toUpperCase().startsWith('COD-'));
       if (utrBlock && utrVal) {
-        if (isOnline || utr) {
+        if (isOnline || hasRealUtr) {
           utrBlock.classList.remove('hidden');
           utrVal.textContent = utr ? utr : 'Verified via UPI';
           if (verifyBtn) {
@@ -1734,10 +1745,16 @@
       // Populate Status Select & Delivered Lockdown
       const select = document.getElementById('modal-status-select');
       const updateBtn = document.getElementById('btn-modal-update-status');
-      const isDelivered = (order.status || '').toLowerCase().includes('deliver') && !(order.status || '').toLowerCase().includes('out');
+      const stLower = String(order.status || 'Confirmed').toLowerCase();
+      const isDelivered = stLower.includes('deliver') && !stLower.includes('out');
 
       if (select) {
-        select.value = order.status || 'Confirmed';
+        if (stLower.includes('cancel')) select.value = 'Cancelled';
+        else if (isDelivered) select.value = 'Delivered';
+        else if (stLower.includes('out') || stLower.includes('dispatch')) select.value = 'Out for Delivery';
+        else if (stLower.includes('ready')) select.value = 'Ready for Dispatch';
+        else if (stLower.includes('pack')) select.value = 'Packing';
+        else select.value = 'Confirmed';
         select.disabled = isDelivered;
         if (isDelivered) {
           select.className = "text-xs font-bold py-2.5 px-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 outline-none cursor-not-allowed";
@@ -1887,9 +1904,12 @@
       alert(`✅ UPI Payment for Order ${order.id} marked as VERIFIED!`);
     }
 
-    function saveRiderAssignment() {
+    async function saveRiderAssignment() {
       const order = allOrders.find(o => o.id === activeModalOrderId);
-      if (!order) return;
+      if (!order) {
+        alert("Order not found. Please close and reopen this order.");
+        return;
+      }
 
       const name = document.getElementById('modal-rider-name').value.trim();
       const phone = document.getElementById('modal-rider-phone').value.trim();
@@ -1902,30 +1922,47 @@
       order.rider = { name, phone, allottedAt: new Date().toISOString() };
       
       // Auto-suggest 'Out for Delivery' if currently ready or packed
-      if ((order.status || '').toLowerCase().includes('ready') || (order.status || '').toLowerCase().includes('pack')) {
+      const curSt = String(order.status || '').toLowerCase();
+      if (curSt.includes('ready') || curSt.includes('pack')) {
         order.status = 'Out for Delivery';
         const select = document.getElementById('modal-status-select');
         if (select) select.value = 'Out for Delivery';
       }
 
-      saveOrdersToStorage(order);
-      renderOrders();
-
       const fb = document.getElementById('rider-saved-feedback');
       if (fb) {
+        fb.textContent = '⏳ Syncing to Cloud...';
         fb.classList.remove('hidden');
-        setTimeout(() => fb.classList.add('hidden'), 2500);
       }
+
+      const ok = await saveOrdersToStorage(order);
+      renderOrders();
+
+      const badge = document.getElementById('modal-order-status-badge');
+      if (badge) {
+        badge.textContent = order.status || 'Confirmed';
+        badge.className = "px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase " + getStatusBadgeClass(order.status);
+      }
+
+      if (fb) {
+        fb.textContent = ok ? '✓ Partner Allotted & Synced!' : '⚠️ Saved locally (Cloud offline)';
+        fb.classList.remove('hidden');
+        setTimeout(() => fb.classList.add('hidden'), 3000);
+      }
+      try { window.dispatchEvent(new Event('storage')); } catch (e) {}
     }
 
-    function saveModalStatusChange() {
+    async function saveModalStatusChange() {
       const order = allOrders.find(o => o.id === activeModalOrderId);
-      if (!order) return;
+      if (!order) {
+        alert("Order not found. Please close and reopen this order.");
+        return;
+      }
 
-      const newStatus = document.getElementById('modal-status-select').value;
+      const newStatus = document.getElementById('modal-status-select').value || 'Confirmed';
 
       // Lock Delivered Status: Cannot revert once marked Delivered
-      if ((order.status || '').toLowerCase().includes('deliver') && !(order.status || '').toLowerCase().includes('out') && newStatus !== 'Delivered') {
+      if (String(order.status || '').toLowerCase().includes('deliver') && !String(order.status || '').toLowerCase().includes('out') && newStatus !== 'Delivered') {
         alert("This order has been completed & delivered. It cannot be reverted to any earlier stage.");
         return;
       }
@@ -1936,13 +1973,29 @@
       const riderName = document.getElementById('modal-rider-name').value.trim();
       const riderPhone = document.getElementById('modal-rider-phone').value.trim();
       if (riderName || riderPhone) {
-        order.rider = { name: riderName, phone: riderPhone };
+        order.rider = { ...(order.rider || {}), name: riderName, phone: riderPhone, allottedAt: order.rider?.allottedAt || new Date().toISOString() };
       }
 
-      saveOrdersToStorage(order);
+      const updateBtn = document.getElementById('btn-modal-update-status');
+      if (updateBtn) {
+        updateBtn.disabled = true;
+        updateBtn.innerHTML = '<span>⏳ Syncing...</span>';
+      }
+
+      const ok = await saveOrdersToStorage(order);
+
+      if (updateBtn) {
+        updateBtn.disabled = false;
+        updateBtn.innerHTML = '<span>Update Status</span><span>➔</span>';
+      }
+
       renderOrders();
+      try { window.dispatchEvent(new Event('storage')); } catch (e) {}
       closePackingModal();
-      alert(`Order ${order.id} status updated to: ${newStatus} ✓`);
+      alert(ok
+        ? `Order ${order.id} status updated to: ${newStatus} & synced to cloud ✓`
+        : `Order ${order.id} updated locally to: ${newStatus} (Cloud sync failed, will retry)`
+      );
     }
 
     function sendCustomerWhatsApp() {

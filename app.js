@@ -5316,20 +5316,37 @@ function applyTrackingStepHighlights(status) {
 function startOrderTrackingAnimation() {
   if (window.trackInterval) clearInterval(window.trackInterval);
 
-  // Poll cloud orders every 4s to track live status & rider updates
-  window.trackInterval = setInterval(async () => {
-    if (!state.currentTrackingOrder) return;
+  const pollCurrentTrackingOrder = async () => {
+    if (!state.currentTrackingOrder || !state.currentTrackingOrder.id || document.hidden) return;
+    const modal = document.getElementById('tracking-modal');
+    if (modal && modal.classList.contains('hidden')) return;
+
     try {
-      if (typeof fetchOrdersFromCloud === 'function') {
+      let updated = null;
+      if (typeof fetchSingleOrderFromCloud === 'function') {
+        updated = await fetchSingleOrderFromCloud(state.currentTrackingOrder.id);
+      } else if (typeof fetchOrdersFromCloud === 'function') {
         const cloudOrders = await fetchOrdersFromCloud();
-        const updated = (cloudOrders || []).find(o => o.id === state.currentTrackingOrder.id);
-        if (updated) {
-          state.currentTrackingOrder = updated;
-          updateTrackingModalContent(updated);
-        }
+        updated = (cloudOrders || []).find(o => o.id === state.currentTrackingOrder.id);
+      }
+      if (updated && updated.id) {
+        state.currentTrackingOrder = updated;
+        updateTrackingModalContent(updated);
+        try {
+          let localOrders = JSON.parse(localStorage.getItem('Rasoee_orders') || '[]');
+          const idx = localOrders.findIndex(o => o && o.id === updated.id);
+          if (idx >= 0) localOrders[idx] = updated;
+          else localOrders.unshift(updated);
+          localStorage.setItem('Rasoee_orders', JSON.stringify(localOrders));
+          if (typeof renderAccountOrders === 'function') renderAccountOrders();
+        } catch (e) {}
       }
     } catch (err) {}
-  }, 4000);
+  };
+
+  // Immediate check when modal opens, then lightweight single-order poll every 6s
+  pollCurrentTrackingOrder();
+  window.trackInterval = setInterval(pollCurrentTrackingOrder, 6000);
 }
 
 // Cross-Tab Live Synchronization for Real-Time Order Status

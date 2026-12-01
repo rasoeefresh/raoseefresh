@@ -807,14 +807,19 @@
         } catch(e) {}
       };
 
-      setInterval(pollSingleOrder, 20000);
+      pollSingleOrder();
+      window.__pollSingleOrder = pollSingleOrder;
+      setInterval(pollSingleOrder, 10000);
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) pollSingleOrder();
       });
     }
 
-    function refreshOrderStatus() {
+    async function refreshOrderStatus() {
       loadOrderFromContext();
+      if (typeof window.__pollSingleOrder === 'function') {
+        await window.__pollSingleOrder();
+      }
       alert("Order status refreshed!");
     }
 
