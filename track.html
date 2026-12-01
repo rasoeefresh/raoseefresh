@@ -336,7 +336,7 @@
   </main>
 
   <!-- Scripts -->
-  <script src="store-config.js"></script>
+  <script src="store-config.js?v=16"></script>
   <script>
     let activeOrder = null;
     let etaCountdownSeconds = 11 * 60 + 45; // 11m 45s
@@ -390,7 +390,8 @@
     // Load order from URL param or LocalStorage and Cloud RTDB
     async function loadOrderFromContext() {
       const urlParams = new URLSearchParams(window.location.search);
-      const requestedId = urlParams.get('orderId');
+      const rawRequestedId = urlParams.get('orderId');
+      const requestedId = rawRequestedId ? rawRequestedId.replace(/^#/, '').trim() : '';
 
       let orders = [];
       try {
@@ -399,14 +400,29 @@
         orders = [];
       }
 
-      // Multi-device Cloud RTDB sync
-      if (typeof fetchOrdersFromCloud === 'function') {
+      // Fast, exact single-order cloud fetch when orderId is in URL (~1 KB instead of all orders)
+      if (requestedId && typeof fetchSingleOrderFromCloud === 'function') {
+        try {
+          const single = await fetchSingleOrderFromCloud(requestedId) || await fetchSingleOrderFromCloud(`RF-${requestedId}`);
+          if (single && single.id) {
+            const idx = orders.findIndex(o => o && o.id === single.id);
+            if (idx >= 0) orders[idx] = single;
+            else orders.unshift(single);
+            try { localStorage.setItem('Rasoee_orders', JSON.stringify(orders)); } catch (e) {}
+            activeOrder = single;
+          }
+        } catch (e) {}
+      }
+
+      // Fallback full cloud sync only if requested order wasn't found via single-order fetch (or no orderId provided)
+      if (!activeOrder && typeof fetchOrdersFromCloud === 'function') {
         try {
           const cloudOrders = await fetchOrdersFromCloud();
           if (Array.isArray(cloudOrders) && cloudOrders.length > 0) {
             const mergedMap = new Map();
-            orders.forEach(o => mergedMap.set(o.id, o));
+            orders.forEach(o => { if (o && o.id) mergedMap.set(o.id, o); });
             cloudOrders.forEach(co => {
+              if (!co || !co.id) return;
               const local = mergedMap.get(co.id);
               const coTime = Date.parse(co.updatedAt || co.timestamp || co.date || 0) || 0;
               const localTime = Date.parse(local?.updatedAt || local?.timestamp || local?.date || 0) || 0;
@@ -419,20 +435,37 @@
               const tB = Date.parse(b.timestamp || b.date || b.createdAt || 0) || 0;
               return tB - tA;
             });
-            localStorage.setItem('Rasoee_orders', JSON.stringify(orders));
+            try { localStorage.setItem('Rasoee_orders', JSON.stringify(orders)); } catch (e) {}
           }
         } catch (e) {
           console.warn("Cloud orders fetch in track:", e);
         }
       }
 
-      if (requestedId) {
-        activeOrder = orders.find(o => o.id === requestedId || o.id === `RF-${requestedId}`);
+      if (!activeOrder && requestedId) {
+        activeOrder = orders.find(o => o && (o.id === requestedId || o.id === `RF-${requestedId}`));
       }
 
-      // If no specific order requested, default to the latest order
+      // If no specific order requested, default to the latest order belonging to the logged-in customer (never another customer's order!)
       if (!activeOrder && orders.length > 0) {
-        activeOrder = orders[0];
+        let myPhone = '';
+        try {
+          const u = JSON.parse(localStorage.getItem('Rasoee_current_user') || 'null');
+          const d = JSON.parse(localStorage.getItem('Rasoee_delivery_address') || 'null');
+          myPhone = String(u?.phone || d?.phone || d?.receiverPhone || '').replace(/\D/g, '').slice(-10);
+        } catch (e) {}
+        if (myPhone.length === 10) {
+          activeOrder = orders.find(o => {
+            if (!o) return false;
+            const p1 = String(o.customer?.phone || '').replace(/\D/g, '').slice(-10);
+            const p2 = String(o.customer?.receiverPhone || '').replace(/\D/g, '').slice(-10);
+            const p3 = String(o.customer?.placedByPhone || '').replace(/\D/g, '').slice(-10);
+            return p1 === myPhone || p2 === myPhone || p3 === myPhone;
+          }) || null;
+        }
+        if (!activeOrder && !myPhone) {
+          activeOrder = orders[0];
+        }
       }
 
       if (!activeOrder) {

@@ -5146,6 +5146,7 @@ function updateTrackingModalContent(order) {
   const itemsEl = document.getElementById('track-order-items');
   const payBadge = document.getElementById('track-payment-badge');
   const fullScreenLink = document.getElementById('track-fullscreen-link');
+  const fullScreenBtn = document.getElementById('track-fullscreen-btn');
   const etaTimer = document.getElementById('track-eta-timer');
   const riderContainer = document.getElementById('track-modal-rider-container');
 
@@ -5154,8 +5155,12 @@ function updateTrackingModalContent(order) {
   if (payBadge) {
     payBadge.textContent = order.payment ? order.payment.status : 'Confirmed';
   }
+  const fullTrackHref = `track.html?orderId=${encodeURIComponent(order.id)}`;
   if (fullScreenLink) {
-    fullScreenLink.href = `track.html?orderId=${order.id}`;
+    fullScreenLink.href = fullTrackHref;
+  }
+  if (fullScreenBtn) {
+    fullScreenBtn.href = fullTrackHref;
   }
   if (itemsEl) {
     itemsEl.innerHTML = (order.items || []).map(i => `
