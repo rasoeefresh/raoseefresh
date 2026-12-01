@@ -336,17 +336,26 @@
   </main>
 
   <!-- Scripts -->
-  <script src="store-config.js?v=18"></script>
-  <script src="products.js?v=18"></script>
+  <script src="store-config.js?v=19"></script>
+  <script src="products.js?v=19"></script>
   <script>
     let activeOrder = null;
     let etaCountdownSeconds = 11 * 60 + 45; // 11m 45s
     let etaInterval = null;
+    let trackLiveProducts = null;
 
     document.addEventListener('DOMContentLoaded', () => {
       applyStoreBranding();
       loadOrderFromContext();
       setupCrossTabSync();
+      if (typeof fetchProductsFromCloud === 'function') {
+        fetchProductsFromCloud().then(prods => {
+          if (Array.isArray(prods) && prods.length > 0) {
+            trackLiveProducts = prods;
+            if (activeOrder) renderBillItems(activeOrder);
+          }
+        }).catch(() => {});
+      }
     });
 
     function applyStoreBranding() {
@@ -774,13 +783,25 @@
       if (directImg) return directImg;
       const pid = String(item?.product?.id || item?.id || '').trim();
       const pname = String(item?.product?.name || item?.name || '').trim().toLowerCase();
-      try {
-        const localProds = JSON.parse(localStorage.getItem('Rasoee_products') || '[]');
-        if (Array.isArray(localProds) && localProds.length > 0) {
-          const match = localProds.find(p => p && ((pid && String(p.id) === pid) || (pname && String(p.name || '').trim().toLowerCase() === pname)));
-          if (match && match.image) return match.image;
+
+      let adminProds = trackLiveProducts;
+      if (!Array.isArray(adminProds) || adminProds.length === 0) {
+        try {
+          adminProds = JSON.parse(
+            localStorage.getItem('rasoee_fresh_products') ||
+            localStorage.getItem('raosee_fresh_products') ||
+            '[]'
+          );
+        } catch (e) {
+          adminProds = [];
         }
-      } catch (e) {}
+      }
+
+      if (Array.isArray(adminProds) && adminProds.length > 0) {
+        const match = adminProds.find(p => p && ((pid && String(p.id) === pid) || (pname && String(p.name || '').trim().toLowerCase() === pname)));
+        if (match && match.image) return match.image;
+      }
+
       if (typeof DEFAULT_PRODUCTS !== 'undefined' && Array.isArray(DEFAULT_PRODUCTS)) {
         const match = DEFAULT_PRODUCTS.find(p => p && ((pid && String(p.id) === pid) || (pname && String(p.name || '').trim().toLowerCase() === pname)));
         if (match && match.image) return match.image;
