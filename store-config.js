@@ -1455,28 +1455,104 @@ function saveStoredRiders(riders) {
 // ================= CLOUD ORDERS & CUSTOMER PROFILE REALTIME SYNC =================
 const CLOUD_RTDB_BASE = "https://rasoee-fresh-default-rtdb.asia-southeast1.firebasedatabase.app/store_live_data";
 
+function buildSlimOrderPayload(order) {
+  if (!order || !order.id) return order;
+  const slimItems = Array.isArray(order.items)
+    ? order.items.filter(Boolean).map(i => ({
+        qty: Number(i.qty) || 1,
+        total: i.total != null ? Number(i.total) : ((Number(i.qty) || 1) * (Number(i.product?.price || i.price) || 0)),
+        name: i.product?.name || i.name || 'Item',
+        unit: i.product?.unit || i.unit || '',
+        price: Number(i.product?.price || i.price) || 0,
+        product: i.product ? {
+          id: i.product.id || '',
+          name: i.product.name || '',
+          unit: i.product.unit || '',
+          price: Number(i.product.price) || 0,
+          mrp: Number(i.product.mrp) || Number(i.product.price) || 0,
+          image: (typeof i.product.image === 'string' && !i.product.image.startsWith('data:')) ? i.product.image : ''
+        } : undefined
+      }))
+    : [];
+
+  return {
+    ...order,
+    items: slimItems,
+    _cloudSynced: true
+  };
+}
+
+function markLocalOrderSynced(orderId) {
+  try {
+    const raw = localStorage.getItem('Rasoee_orders');
+    if (!raw) return;
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list)) return;
+    let changed = false;
+    for (let i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === orderId && !list[i]._cloudSynced) {
+        list[i]._cloudSynced = true;
+        changed = true;
+      }
+    }
+    if (changed) localStorage.setItem('Rasoee_orders', JSON.stringify(list));
+  } catch (e) {}
+}
+
 async function syncOrderToCloud(order) {
   if (!order || !order.id) return false;
-  try {
-    const res = await fetch(`${CLOUD_RTDB_BASE}/orders/${encodeURIComponent(order.id)}.json`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(order),
-      keepalive: true
-    });
-    if (res.ok) {
-      // Touch tiny ~15-byte orders_version node so Operator Station detects new orders immediately with minimal bandwidth
-      fetch(`${CLOUD_RTDB_BASE}/orders_version.json`, {
+  const payload = buildSlimOrderPayload(order);
+  const url = `${CLOUD_RTDB_BASE}/orders/${encodeURIComponent(order.id)}.json`;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Date.now()),
-        keepalive: true
-      }).catch(() => {});
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        markLocalOrderSynced(order.id);
+        // Touch tiny ~15-byte orders_version node so Operator Station detects new orders immediately
+        fetch(`${CLOUD_RTDB_BASE}/orders_version.json`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(Date.now())
+        }).catch(() => {});
+        return true;
+      }
+    } catch (e) {
+      console.warn(`syncOrderToCloud attempt ${attempt + 1} error:`, e);
     }
-    return res.ok;
+    if (attempt === 0) {
+      await new Promise(r => setTimeout(r, 600));
+    }
+  }
+  return false;
+}
+
+async function syncPendingOrdersToCloud() {
+  try {
+    const raw = localStorage.getItem('Rasoee_orders');
+    if (!raw) return 0;
+    const list = JSON.parse(raw);
+    if (!Array.isArray(list) || list.length === 0) return 0;
+
+    const sevenDaysAgo = Date.now() - (7 * 24 * 60 * 60 * 1000);
+    const pending = list.filter(o => {
+      if (!o || !o.id || o._cloudSynced === true) return false;
+      const ts = Date.parse(o.timestamp || o.createdAt || 0) || 0;
+      return ts === 0 || ts >= sevenDaysAgo;
+    });
+
+    let syncedCount = 0;
+    for (const o of pending.slice(0, 15)) {
+      const ok = await syncOrderToCloud(o);
+      if (ok) syncedCount++;
+    }
+    return syncedCount;
   } catch (e) {
-    console.warn("syncOrderToCloud error:", e);
-    return false;
+    return 0;
   }
 }
 
@@ -2069,6 +2145,7 @@ if (typeof window !== "undefined") {
   window.normalizeCustomerPhone = normalizeCustomerPhone;
   window.deduplicateUsers = deduplicateUsers;
   window.syncOrderToCloud = syncOrderToCloud;
+  window.syncPendingOrdersToCloud = syncPendingOrdersToCloud;
   window.fetchOrdersFromCloud = fetchOrdersFromCloud;
   window.syncCustomerToCloud = syncCustomerToCloud;
   window.fetchCustomerFromCloud = fetchCustomerFromCloud;
@@ -2125,6 +2202,7 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeCustomerPhone,
     deduplicateUsers,
     syncOrderToCloud,
+    syncPendingOrdersToCloud,
     fetchOrdersFromCloud,
     syncCustomerToCloud,
     fetchCustomerFromCloud,

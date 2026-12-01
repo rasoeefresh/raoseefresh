@@ -3884,15 +3884,15 @@ async function processOrderCompletion(orderId, summary, customer, paymentDetails
     status: paymentDetails.status.includes('PAID') ? 'Paid & Confirmed' : 'Confirmed (COD)'
   };
 
-  saveRecentOrder(orderRecord);
+  saveRecentOrder(orderRecord, { skipCloudSync: true });
   state.currentTrackingOrder = orderRecord;
 
-  // Ensure cloud order upload completes (up to 1.5s wait) before switching app to WhatsApp on mobile
+  // Ensure cloud order upload completes (up to 2.5s wait) before switching app to WhatsApp on mobile
   if (typeof syncOrderToCloud === 'function') {
     try {
       await Promise.race([
         syncOrderToCloud(orderRecord),
-        new Promise(resolve => setTimeout(resolve, 1500))
+        new Promise(resolve => setTimeout(resolve, 2500))
       ]);
     } catch (e) {}
   }
@@ -4452,6 +4452,9 @@ function openAccountDrawer() {
   populateCustomerSettingsForm();
 
   // Multi-device Cloud RTDB live sync: pulls all repeated orders placed from any device
+  if (typeof syncPendingOrdersToCloud === 'function') {
+    syncPendingOrdersToCloud().catch(() => {});
+  }
   if (typeof fetchOrdersFromCloud === 'function') {
     fetchOrdersFromCloud().then(cloudOrders => {
       if (Array.isArray(cloudOrders) && cloudOrders.length > 0) {
@@ -5365,7 +5368,7 @@ function setupCrossTabSync() {
 }
 
 // Order History & Customer Directory Registry
-function saveRecentOrder(order) {
+function saveRecentOrder(order, opts = {}) {
   if (!order || !order.id) return;
   try {
     let orders = JSON.parse(localStorage.getItem('Rasoee_orders') || '[]');
@@ -5425,16 +5428,28 @@ function saveRecentOrder(order) {
     }
 
     // Real-time Cloud RTDB sync for multi-device Operator, Admin & Customer profile
-    try {
-      if (typeof syncOrderToCloud === 'function') {
-        syncOrderToCloud(order);
+    if (!opts.skipCloudSync) {
+      try {
+        if (typeof syncOrderToCloud === 'function') {
+          syncOrderToCloud(order);
+        }
+      } catch (orderSyncErr) {
+        console.warn("Non-blocking order sync warning:", orderSyncErr);
       }
-    } catch (orderSyncErr) {
-      console.warn("Non-blocking order sync warning:", orderSyncErr);
     }
   } catch (e) {
     console.warn("Could not save order", e);
   }
+}
+
+// Auto-retry any unsynced local orders on startup and when network reconnects
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    if (typeof syncPendingOrdersToCloud === 'function') syncPendingOrdersToCloud();
+  });
+  setTimeout(() => {
+    if (typeof syncPendingOrdersToCloud === 'function') syncPendingOrdersToCloud();
+  }, 3000);
 }
 
 // Search & Placeholder rotation
