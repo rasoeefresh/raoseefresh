@@ -336,7 +336,8 @@
   </main>
 
   <!-- Scripts -->
-  <script src="store-config.js?v=17"></script>
+  <script src="store-config.js?v=18"></script>
+  <script src="products.js?v=18"></script>
   <script>
     let activeOrder = null;
     let etaCountdownSeconds = 11 * 60 + 45; // 11m 45s
@@ -768,6 +769,25 @@
       }
     }
 
+    function resolveOrderItemImage(item) {
+      const directImg = item?.product?.image || item?.image || '';
+      if (directImg) return directImg;
+      const pid = String(item?.product?.id || item?.id || '').trim();
+      const pname = String(item?.product?.name || item?.name || '').trim().toLowerCase();
+      try {
+        const localProds = JSON.parse(localStorage.getItem('Rasoee_products') || '[]');
+        if (Array.isArray(localProds) && localProds.length > 0) {
+          const match = localProds.find(p => p && ((pid && String(p.id) === pid) || (pname && String(p.name || '').trim().toLowerCase() === pname)));
+          if (match && match.image) return match.image;
+        }
+      } catch (e) {}
+      if (typeof DEFAULT_PRODUCTS !== 'undefined' && Array.isArray(DEFAULT_PRODUCTS)) {
+        const match = DEFAULT_PRODUCTS.find(p => p && ((pid && String(p.id) === pid) || (pname && String(p.name || '').trim().toLowerCase() === pname)));
+        if (match && match.image) return match.image;
+      }
+      return 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100';
+    }
+
     function renderBillItems(order) {
       const container = document.getElementById('order-items-list');
       const countEl = document.getElementById('order-items-count');
@@ -782,15 +802,15 @@
       container.innerHTML = items.map(item => {
         const itemTotal = Math.round(((item.total != null ? Number(item.total) : (item.qty * (Number(item.product?.price) || 0))) + Number.EPSILON) * 100) / 100;
         subtotal = Math.round((subtotal + itemTotal + Number.EPSILON) * 100) / 100;
-        const rawImg = item.product?.image || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100';
+        const rawImg = resolveOrderItemImage(item);
         const img = typeof normalizeImageUrl === 'function' ? normalizeImageUrl(rawImg) : rawImg;
         return `
           <div class="py-2.5 flex items-center justify-between gap-3 text-xs">
             <div class="flex items-center gap-2.5 min-w-0">
-              <img src="${img}" alt="${escapeHtml(item.product?.name)}" class="w-10 h-10 object-contain bg-white rounded-xl border border-gray-200 p-0.5 flex-shrink-0" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542838132-92c53300491e?w=100';" />
+              <img src="${img}" alt="${escapeHtml(item.product?.name || item.name || 'Item')}" class="w-10 h-10 object-contain bg-white rounded-xl border border-gray-200 p-0.5 flex-shrink-0" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542838132-92c53300491e?w=100';" />
               <div class="truncate">
-                <div class="font-bold text-gray-900 truncate">${escapeHtml(item.product?.name || 'Item')}</div>
-                <div class="text-[11px] text-gray-500">${item.product?.unit || '1 unit'} × <strong>${item.qty}</strong></div>
+                <div class="font-bold text-gray-900 truncate">${escapeHtml(item.product?.name || item.name || 'Item')}</div>
+                <div class="text-[11px] text-gray-500">${item.product?.unit || item.unit || '1 unit'} × <strong>${item.qty || 1}</strong></div>
               </div>
             </div>
             <div class="font-black text-gray-900 flex-shrink-0">

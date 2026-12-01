@@ -1470,7 +1470,7 @@ function buildSlimOrderPayload(order) {
           unit: i.product.unit || '',
           price: Number(i.product.price) || 0,
           mrp: Number(i.product.mrp) || Number(i.product.price) || 0,
-          image: (typeof i.product.image === 'string' && !i.product.image.startsWith('data:')) ? i.product.image : ''
+          image: (typeof i.product.image === 'string' && (!i.product.image.startsWith('data:') || i.product.image.length <= 8192)) ? i.product.image : ''
         } : undefined
       }))
     : [];
