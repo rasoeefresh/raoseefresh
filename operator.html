@@ -33,7 +33,7 @@
   </script>
 
   <!-- Store Configuration -->
-  <script src="store-config.js?v=16"></script>
+  <script src="store-config.js?v=17"></script>
 
   <style>
     @media print {
@@ -824,26 +824,27 @@
     }
 
     async function verifyOperatorPin(pin) {
-      let sec = typeof getAdminSecurityConfig === 'function' ? getAdminSecurityConfig() : (currentConfig.security || {});
-      let validPin = sec.operatorPin || "1234";
-      let masterAdminPin = sec.adminPin || "7890";
+      const cleanPin = String(pin || '').trim();
+      if (!cleanPin) return;
 
-      if (pin === validPin || pin === masterAdminPin || pin === "1234") {
-        grantOperatorSession();
-        return;
+      // Always fetch latest security credentials from Cloud RTDB first so revoked/old PINs cannot be used
+      let cloudSec = null;
+      if (typeof fetchSecurityCredentialsFromCloud === 'function') {
+        try {
+          cloudSec = await Promise.race([
+            fetchSecurityCredentialsFromCloud(),
+            new Promise(resolve => setTimeout(() => resolve(null), 2000))
+          ]);
+        } catch (e) {}
       }
 
-      // Check cloud credentials if local check fails
-      if (typeof fetchSecurityCredentialsFromCloud === 'function') {
-        const cloudSec = await fetchSecurityCredentialsFromCloud();
-        if (cloudSec) {
-          validPin = cloudSec.operatorPin || validPin;
-          masterAdminPin = cloudSec.adminPin || masterAdminPin;
-          if (pin === validPin || pin === masterAdminPin) {
-            grantOperatorSession();
-            return;
-          }
-        }
+      const sec = cloudSec || (typeof getAdminSecurityConfig === 'function' ? getAdminSecurityConfig() : (currentConfig.security || {}));
+      const validPin = String(sec.operatorPin || '1234').trim();
+      const masterAdminPin = String(sec.adminPin || '7890').trim();
+
+      if (cleanPin === validPin || cleanPin === masterAdminPin) {
+        grantOperatorSession();
+        return;
       }
 
       alert("Incorrect Operator PIN. Please try again.");
@@ -853,33 +854,29 @@
 
     async function handleOperatorPasswordSubmit(e) {
       e.preventDefault();
-      const u = document.getElementById('operator-username-input')?.value.trim();
-      const p = document.getElementById('operator-password-input')?.value.trim();
+      const u = document.getElementById('operator-username-input')?.value.trim() || '';
+      const p = document.getElementById('operator-password-input')?.value.trim() || '';
 
-      let sec = typeof getAdminSecurityConfig === 'function' ? getAdminSecurityConfig() : (currentConfig.security || {});
-      let validUser = sec.operatorUser || "operator";
-      let validPass = sec.operatorPassword || "operator@rasoee2026";
-      let adminUser = sec.adminUser || "admin";
-      let adminPass = sec.adminPassword || "admin@rasoee2026";
+      // Always fetch latest security credentials from Cloud RTDB first so revoked/old passwords cannot be used
+      let cloudSec = null;
+      if (typeof fetchSecurityCredentialsFromCloud === 'function') {
+        try {
+          cloudSec = await Promise.race([
+            fetchSecurityCredentialsFromCloud(),
+            new Promise(resolve => setTimeout(() => resolve(null), 2000))
+          ]);
+        } catch (e) {}
+      }
+
+      const sec = cloudSec || (typeof getAdminSecurityConfig === 'function' ? getAdminSecurityConfig() : (currentConfig.security || {}));
+      const validUser = String(sec.operatorUser || 'operator').trim();
+      const validPass = String(sec.operatorPassword || 'operator@rasoee2026').trim();
+      const adminUser = String(sec.adminUser || 'admin').trim();
+      const adminPass = String(sec.adminPassword || 'admin@rasoee2026').trim();
 
       if ((u === validUser && p === validPass) || (u === adminUser && p === adminPass)) {
         grantOperatorSession();
         return;
-      }
-
-      // Check cloud credentials if local check fails
-      if (typeof fetchSecurityCredentialsFromCloud === 'function') {
-        const cloudSec = await fetchSecurityCredentialsFromCloud();
-        if (cloudSec) {
-          validUser = cloudSec.operatorUser || validUser;
-          validPass = cloudSec.operatorPassword || validPass;
-          adminUser = cloudSec.adminUser || adminUser;
-          adminPass = cloudSec.adminPassword || adminPass;
-          if ((u === validUser && p === validPass) || (u === adminUser && p === adminPass)) {
-            grantOperatorSession();
-            return;
-          }
-        }
       }
 
       alert("Invalid operator username or password.");

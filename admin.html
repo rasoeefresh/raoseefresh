@@ -2389,7 +2389,7 @@
   </div> <!-- End #admin-app-container -->
 
   <!-- Scripts -->
-  <script src="store-config.js?v=16"></script>
+  <script src="store-config.js?v=17"></script>
   <script src="sms-service.js"></script>
   <script src="products.js"></script>
   <script>
@@ -2626,17 +2626,21 @@
 
     async function handleSecurityUpdateSubmit(event) {
       event.preventDefault();
-      const newU = document.getElementById('sec-user-input')?.value.trim();
-      const newP = document.getElementById('sec-pass-input')?.value.trim();
-      const newPin = document.getElementById('sec-pin-input')?.value.trim();
-      
-      const currentSec = (typeof getStoreConfig === 'function' ? getStoreConfig()?.security : null) || {};
-      const newOpU = document.getElementById('sec-operator-user')?.value.trim() || currentSec.operatorUser || 'operator';
-      const newOpP = document.getElementById('sec-operator-pass')?.value.trim() || currentSec.operatorPassword || '';
-      const newOpPin = document.getElementById('sec-operator-pin')?.value.trim() || currentSec.operatorPin || '';
+      const currentSec = (typeof getAdminSecurityConfig === 'function' ? getAdminSecurityConfig() : null) || (typeof getStoreConfig === 'function' ? getStoreConfig()?.security : null) || {};
+      const newU = document.getElementById('sec-user-input')?.value.trim() || currentSec.adminUser || 'admin';
+      const newP = document.getElementById('sec-pass-input')?.value.trim() || currentSec.adminPassword || 'admin@rasoee2026';
+      const newPin = document.getElementById('sec-pin-input')?.value.trim() || currentSec.adminPin || '7890';
 
-      if (!newU || !newP || !newPin || newPin.length !== 4) {
+      const newOpU = document.getElementById('sec-operator-user')?.value.trim() || currentSec.operatorUser || 'operator';
+      const newOpP = document.getElementById('sec-operator-pass')?.value.trim() || currentSec.operatorPassword || 'operator@rasoee2026';
+      const newOpPin = document.getElementById('sec-operator-pin')?.value.trim() || currentSec.operatorPin || '1234';
+
+      if (!newU || !newP || !newPin || newPin.length !== 4 || !/^\d{4}$/.test(newPin)) {
         alert("Please provide a valid Username, Password, and a 4-digit numeric PIN for the Store Owner.");
+        return;
+      }
+      if (!newOpU || !newOpP || !newOpPin || newOpPin.length !== 4 || !/^\d{4}$/.test(newOpPin)) {
+        alert("Please provide a valid Username, Password, and a 4-digit numeric PIN for the Operator Station.");
         return;
       }
 
@@ -2656,13 +2660,17 @@
         updateOperatorSecurityCredentials(newOpU, newOpP, newOpPin);
       }
 
+      let cloudOk = true;
       if (typeof syncSecurityCredentialsToCloud === 'function') {
-        await syncSecurityCredentialsToCloud(secPayload);
+        cloudOk = await syncSecurityCredentialsToCloud(secPayload);
       }
 
       closeSecurityModal();
-      showNotificationToast('✓ Credentials saved and synced to Cloud!');
-      alert("🎉 Admin & Operator credentials updated successfully!\nYour new passwords and PINs are active, backed up to the cloud, and will persist across all devices & future deployments.");
+      showNotificationToast(cloudOk ? '✓ Credentials saved and synced to Cloud!' : '⚠️ Saved locally (Cloud sync failed)');
+      alert(cloudOk
+        ? "🎉 Admin & Operator credentials updated successfully!\nYour new passwords and PINs are active, backed up to the cloud, and will persist across all devices & future deployments."
+        : "⚠️ Credentials updated locally, but Cloud sync failed. Please check your internet connection and try again."
+      );
     }
 
     function showNotificationToast(msg) {
