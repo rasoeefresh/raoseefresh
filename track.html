@@ -336,8 +336,8 @@
   </main>
 
   <!-- Scripts -->
-  <script src="store-config.js?v=19"></script>
-  <script src="products.js?v=19"></script>
+  <script src="store-config.js?v=20"></script>
+  <script src="products.js?v=20"></script>
   <script>
     let activeOrder = null;
     let etaCountdownSeconds = 11 * 60 + 45; // 11m 45s
@@ -841,8 +841,26 @@
         `;
       }).join('');
 
+      const grandTotalVal = Math.round(((Number(order.total ?? subtotal) || 0) + Number.EPSILON) * 100) / 100;
+      let deliveryFeeVal = 0;
+      if (order.deliveryFee != null) {
+        deliveryFeeVal = Math.round(((Number(order.deliveryFee) || 0) + Number.EPSILON) * 100) / 100;
+      } else if (grandTotalVal > subtotal) {
+        deliveryFeeVal = Math.round(((grandTotalVal - subtotal) + Number.EPSILON) * 100) / 100;
+      }
+
       subtotalEl.textContent = `₹${subtotal}`;
-      totalEl.textContent = `₹${order.total || subtotal}`;
+      const deliveryEl = document.getElementById('bill-delivery');
+      if (deliveryEl) {
+        if (deliveryFeeVal > 0) {
+          deliveryEl.textContent = `₹${deliveryFeeVal}`;
+          deliveryEl.className = 'font-bold text-gray-900';
+        } else {
+          deliveryEl.textContent = 'FREE';
+          deliveryEl.className = 'text-blinkit-green font-bold';
+        }
+      }
+      totalEl.textContent = `₹${grandTotalVal}`;
       paymentMethodEl.textContent = order.payment?.method || 'Cash on Delivery';
     }
 

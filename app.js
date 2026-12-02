@@ -3879,6 +3879,9 @@ async function processOrderCompletion(orderId, summary, customer, paymentDetails
     timestamp: new Date().toISOString(),
     customer: customer,
     items: summary.items,
+    subtotal: summary.subtotal,
+    deliveryFee: summary.deliveryFee || 0,
+    tip: summary.tip || 0,
     total: summary.grandTotal,
     payment: paymentDetails,
     status: paymentDetails.status.includes('PAID') ? 'Paid & Confirmed' : 'Confirmed (COD)'
@@ -4967,6 +4970,39 @@ function reorderOrder(orderId) {
   alert("✓ Items added back into your cart!");
 }
 
+function resolveCatalogItemImage(item) {
+  const direct = item?.product?.image || item?.image || '';
+  if (direct) {
+    return typeof normalizeImageUrl === 'function' ? normalizeImageUrl(direct) : direct;
+  }
+  const pid = String(item?.product?.id || item?.id || '').trim();
+  const pname = String(item?.product?.name || item?.name || '').trim().toLowerCase();
+
+  const pools = [
+    Array.isArray(state?.products) ? state.products : null
+  ];
+  try {
+    const stored = JSON.parse(
+      localStorage.getItem('rasoee_fresh_products') ||
+      localStorage.getItem('raosee_fresh_products') ||
+      '[]'
+    );
+    if (Array.isArray(stored) && stored.length > 0) pools.push(stored);
+  } catch (e) {}
+  if (typeof DEFAULT_PRODUCTS !== 'undefined' && Array.isArray(DEFAULT_PRODUCTS)) {
+    pools.push(DEFAULT_PRODUCTS);
+  }
+
+  for (const list of pools) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const match = list.find(p => p && ((pid && String(p.id) === pid) || (pname && String(p.name || '').trim().toLowerCase() === pname)));
+    if (match && match.image) {
+      return typeof normalizeImageUrl === 'function' ? normalizeImageUrl(match.image) : match.image;
+    }
+  }
+  return 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=100';
+}
+
 // Itemized Bill Receipt Modal Controls
 function openOrderReceipt(orderId) {
   // Always close account drawer first so modal displays clearly without overlay conflicts
@@ -5069,32 +5105,56 @@ function openOrderReceipt(orderId) {
   let subtotal = 0;
   if (itemsContainer && order.items) {
     itemsContainer.innerHTML = order.items.map((item, idx) => {
-      const itemTot = roundMoney(item.total != null ? item.total : (item.qty * (Number(item.product?.price) || 0)));
+      const unitPrice = Number(item.product?.price ?? item.price) || 0;
+      const qty = Number(item.qty) || 1;
+      const itemTot = roundMoney(item.total != null ? item.total : (qty * unitPrice));
       subtotal = roundMoney(subtotal + itemTot);
+      const itemImg = resolveCatalogItemImage(item);
+      const itemName = item.product?.name || item.name || 'Product';
+      const itemUnit = item.product?.unit || item.unit || '';
       return `
         <tr class="border-b border-gray-100 text-xs">
           <td class="py-2 pr-2">
             <div class="flex items-center gap-2">
-              <img src="${item.product?.image || 'https://images.unsplash.com/photo-1542838132-92c53300491e?w=80'}" class="w-8 h-8 rounded-lg object-contain bg-white border border-gray-100 p-0.5 flex-shrink-0" onerror="this.src='https://images.unsplash.com/photo-1542838132-92c53300491e?w=80'" />
+              <img src="${itemImg}" class="w-8 h-8 rounded-lg object-contain bg-white border border-gray-100 p-0.5 flex-shrink-0" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1542838132-92c53300491e?w=80'" />
               <div>
-                <div class="font-bold text-gray-900">${escapeHtml(item.product?.name || 'Product')}</div>
-                <div class="text-[10px] text-gray-400">${escapeHtml(item.product?.unit || '')}</div>
+                <div class="font-bold text-gray-900">${escapeHtml(itemName)}</div>
+                <div class="text-[10px] text-gray-400">${escapeHtml(itemUnit)}</div>
               </div>
             </div>
           </td>
-          <td class="py-2 text-center font-bold text-gray-800">${item.qty}</td>
-          <td class="py-2 text-right text-gray-600">₹${item.product?.price || 0}</td>
+          <td class="py-2 text-center font-bold text-gray-800">${qty}</td>
+          <td class="py-2 text-right text-gray-600">₹${unitPrice}</td>
           <td class="py-2 text-right font-black text-gray-900">₹${itemTot}</td>
         </tr>
       `;
     }).join('');
   }
 
+  const grandTotalVal = roundMoney(Number(order.total ?? subtotal) || 0);
+  let deliveryFeeVal = 0;
+  if (order.deliveryFee != null) {
+    deliveryFeeVal = roundMoney(Number(order.deliveryFee) || 0);
+  } else if (grandTotalVal > subtotal) {
+    deliveryFeeVal = roundMoney(grandTotalVal - subtotal);
+  }
+
   const subtotalEl = document.getElementById('receipt-subtotal');
   if (subtotalEl) subtotalEl.textContent = `₹${subtotal}`;
 
+  const deliveryEl = document.getElementById('receipt-delivery-fee');
+  if (deliveryEl) {
+    if (deliveryFeeVal > 0) {
+      deliveryEl.textContent = `₹${deliveryFeeVal}`;
+      deliveryEl.className = 'font-bold text-gray-900';
+    } else {
+      deliveryEl.textContent = 'FREE';
+      deliveryEl.className = 'text-blinkit-green font-bold';
+    }
+  }
+
   const grandTotEl = document.getElementById('receipt-grand-total');
-  if (grandTotEl) grandTotEl.textContent = `₹${order.total || subtotal}`;
+  if (grandTotEl) grandTotEl.textContent = `₹${grandTotalVal}`;
 
   modal.classList.remove('hidden');
   modal.style.display = 'flex';
