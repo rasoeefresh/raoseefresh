@@ -3697,7 +3697,9 @@ function extractAddressForm() {
 }
 
 // Unified Checkout Handler: Routes to Direct UPI QR / Cash on Delivery (COD)
-function handleUnifiedCheckout() {
+async function handleUnifiedCheckout() {
+  if (window.__checkoutInFlight) return;
+
   const summary = getCartSummary();
   if (summary.itemCount === 0) {
     alert("Your cart is empty! Please add some grocery items first.");
@@ -3727,14 +3729,31 @@ function handleUnifiedCheckout() {
   const customer = extractAddressForm();
   if (!customer) return;
 
-  const orderId = `RF-${Date.now().toString().slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+  window.__checkoutInFlight = true;
+  let orderId = '';
+  try {
+    if (typeof generateSequentialOrderId === 'function') {
+      orderId = await Promise.race([
+        generateSequentialOrderId(),
+        new Promise(resolve => setTimeout(() => resolve(''), 2500))
+      ]);
+    }
+    if (!orderId) {
+      let localSeq = parseInt(localStorage.getItem('rasoee_last_order_seq') || '0', 10) || 0;
+      localSeq += 1;
+      try { localStorage.setItem('rasoee_last_order_seq', String(localSeq)); } catch (e) {}
+      orderId = `RF-${localSeq}`;
+    }
 
-  // Default & Primary: Cash / UPI on Delivery
-  processOrderCompletion(orderId, summary, customer, {
-    method: 'Cash / UPI on Delivery',
-    status: 'Pay at Doorstep (Cash or UPI)',
-    paymentId: 'COD-' + orderId
-  });
+    // Default & Primary: Cash / UPI on Delivery
+    await processOrderCompletion(orderId, summary, customer, {
+      method: 'Cash / UPI on Delivery',
+      status: 'Pay at Doorstep (Cash or UPI)',
+      paymentId: 'COD-' + orderId
+    });
+  } finally {
+    window.__checkoutInFlight = false;
+  }
 }
 
 // 1. Direct Instant UPI (0% Fee) QR & App Intent

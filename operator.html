@@ -33,7 +33,7 @@
   </script>
 
   <!-- Store Configuration -->
-  <script src="store-config.js?v=20"></script>
+  <script src="store-config.js?v=21"></script>
 
   <style>
     @media print {
@@ -1376,7 +1376,7 @@
 
         // Filter by Search Query
         if (searchQuery) {
-          const q = searchQuery.toLowerCase().trim();
+          const q = searchQuery.toLowerCase().trim().replace(/^#/, '');
           const qDigits = q.replace(/\D/g, '');
           filtered = filtered.filter(o => {
             const id = String(o?.id || '').toLowerCase();
@@ -1390,6 +1390,7 @@
               : (o?.customer?.flat ? `${o.customer.flat} ${o.customer.street || ''} ${o.customer.landmark || ''}` : (o?.customer?.address || ''))).toLowerCase();
 
             return id.includes(q) || 
+                   (qDigits && id === `rf-${qDigits}`) ||
                    (qDigits.length >= 3 && id.replace(/\D/g, '').includes(qDigits)) ||
                    name.includes(q) || 
                    p1.includes(q) || 

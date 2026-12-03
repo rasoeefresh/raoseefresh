@@ -336,8 +336,8 @@
   </main>
 
   <!-- Scripts -->
-  <script src="store-config.js?v=20"></script>
-  <script src="products.js?v=20"></script>
+  <script src="store-config.js?v=21"></script>
+  <script src="products.js?v=21"></script>
   <script>
     let activeOrder = null;
     let etaCountdownSeconds = 11 * 60 + 45; // 11m 45s
@@ -453,7 +453,12 @@
       }
 
       if (!activeOrder && requestedId) {
-        activeOrder = orders.find(o => o && (o.id === requestedId || o.id === `RF-${requestedId}`));
+        const reqUpper = requestedId.toUpperCase();
+        activeOrder = orders.find(o => {
+          if (!o || !o.id) return false;
+          const oid = String(o.id).toUpperCase();
+          return oid === reqUpper || oid === `RF-${reqUpper}`;
+        });
       }
 
       // If no specific order requested, default to the latest order belonging to the logged-in customer (never another customer's order!)
@@ -519,18 +524,21 @@
         } catch(e) {}
       }
 
-      const cleanQuery = q.replace('#', '').trim();
+      const cleanQuery = q.replace(/^#/, '').trim();
+      const upperQuery = cleanQuery.toUpperCase();
       const qDigits = cleanQuery.replace(/\D/g, '');
-      const match = orders.find(o => 
-        o.id === cleanQuery || 
-        o.id === `RF-${cleanQuery}` ||
-        (o.customer?.phone && o.customer.phone.includes(cleanQuery)) ||
-        (o.customer?.receiverPhone && o.customer.receiverPhone.includes(cleanQuery)) ||
-        (qDigits.length >= 4 && (
-          String(o.customer?.phone || '').replace(/\D/g, '').includes(qDigits) ||
-          String(o.customer?.receiverPhone || '').replace(/\D/g, '').includes(qDigits)
-        ))
-      );
+      const match = orders.find(o => {
+        if (!o) return false;
+        const oid = String(o.id || '').toUpperCase();
+        return oid === upperQuery ||
+          oid === `RF-${upperQuery}` ||
+          (o.customer?.phone && String(o.customer.phone).includes(cleanQuery)) ||
+          (o.customer?.receiverPhone && String(o.customer.receiverPhone).includes(cleanQuery)) ||
+          (qDigits.length >= 4 && (
+            String(o.customer?.phone || '').replace(/\D/g, '').includes(qDigits) ||
+            String(o.customer?.receiverPhone || '').replace(/\D/g, '').includes(qDigits)
+          ));
+      });
 
       if (match) {
         activeOrder = match;

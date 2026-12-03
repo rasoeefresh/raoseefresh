@@ -2389,7 +2389,7 @@
   </div> <!-- End #admin-app-container -->
 
   <!-- Scripts -->
-  <script src="store-config.js?v=20"></script>
+  <script src="store-config.js?v=21"></script>
   <script src="sms-service.js"></script>
   <script src="products.js"></script>
   <script>
@@ -4409,11 +4409,11 @@
       }
 
       if (currentOrderSearchQuery.trim()) {
-        const q = currentOrderSearchQuery.toLowerCase().trim();
+        const q = currentOrderSearchQuery.toLowerCase().trim().replace(/^#/, '');
         filtered = filtered.filter(o => 
           (o.id && o.id.toLowerCase().includes(q)) ||
           (o.customer?.name && o.customer.name.toLowerCase().includes(q)) ||
-          (o.customer?.phone && o.customer.phone.includes(q)) ||
+          (o.customer?.phone && String(o.customer.phone).includes(q)) ||
           (o.items && o.items.some(i => i.product?.name && i.product.name.toLowerCase().includes(q)))
         );
       }

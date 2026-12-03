@@ -1455,6 +1455,68 @@ function saveStoredRiders(riders) {
 // ================= CLOUD ORDERS & CUSTOMER PROFILE REALTIME SYNC =================
 const CLOUD_RTDB_BASE = "https://rasoee-fresh-default-rtdb.asia-southeast1.firebasedatabase.app/store_live_data";
 
+async function generateSequentialOrderId() {
+  const counterUrl = `${CLOUD_RTDB_BASE}/order_counter.json`;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      const getRes = await fetch(`${counterUrl}?_t=${Date.now()}`, {
+        cache: 'no-store',
+        headers: { 'X-Firebase-ETag': 'true' }
+      });
+      if (getRes.ok) {
+        const etag = getRes.headers.get('ETag') || getRes.headers.get('etag');
+        const currentVal = await getRes.json();
+        const currentNum = (typeof currentVal === 'number' && isFinite(currentVal) && currentVal >= 0)
+          ? Math.floor(currentVal)
+          : 0;
+        const nextNum = currentNum + 1;
+
+        const putHeaders = { 'Content-Type': 'application/json' };
+        if (etag) putHeaders['If-Match'] = etag;
+
+        const putRes = await fetch(counterUrl, {
+          method: 'PUT',
+          headers: putHeaders,
+          body: JSON.stringify(nextNum)
+        });
+
+        if (putRes.ok) {
+          try { localStorage.setItem('rasoee_last_order_seq', String(nextNum)); } catch (e) {}
+          return `RF-${nextNum}`;
+        }
+        if (putRes.status === 412) {
+          // Concurrent order incremented counter first — retry immediately
+          continue;
+        }
+      }
+    } catch (e) {
+      console.warn("generateSequentialOrderId attempt error:", e);
+    }
+    break;
+  }
+
+  // Offline / network fallback: increment local sequential counter
+  let localSeq = 0;
+  try {
+    localSeq = parseInt(localStorage.getItem('rasoee_last_order_seq') || '0', 10) || 0;
+    const localOrders = JSON.parse(localStorage.getItem('Rasoee_orders') || '[]');
+    if (Array.isArray(localOrders)) {
+      localOrders.forEach(o => {
+        const m = /^RF-(\d{1,5})$/i.exec(String(o?.id || ''));
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (n > localSeq) localSeq = n;
+        }
+      });
+    }
+    localSeq += 1;
+    localStorage.setItem('rasoee_last_order_seq', String(localSeq));
+  } catch (e) {
+    localSeq = Math.max(localSeq + 1, 1);
+  }
+  return `RF-${localSeq}`;
+}
+
 function buildSlimOrderPayload(order) {
   if (!order || !order.id) return order;
   const slimItems = Array.isArray(order.items)
@@ -2157,6 +2219,7 @@ if (typeof window !== "undefined") {
   window.normalizeCustomerPhone = normalizeCustomerPhone;
   window.deduplicateUsers = deduplicateUsers;
   window.syncOrderToCloud = syncOrderToCloud;
+  window.generateSequentialOrderId = generateSequentialOrderId;
   window.syncPendingOrdersToCloud = syncPendingOrdersToCloud;
   window.fetchOrdersFromCloud = fetchOrdersFromCloud;
   window.fetchSingleOrderFromCloud = fetchSingleOrderFromCloud;
@@ -2215,6 +2278,7 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeCustomerPhone,
     deduplicateUsers,
     syncOrderToCloud,
+    generateSequentialOrderId,
     syncPendingOrdersToCloud,
     fetchOrdersFromCloud,
     syncCustomerToCloud,
