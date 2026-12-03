@@ -4437,23 +4437,41 @@ function openAccountDrawer() {
   // Fill user details in header
   const nameEl = document.getElementById('account-user-name');
   const phoneEl = document.getElementById('account-user-phone');
+  const emailEl = document.getElementById('account-user-email');
+  const summaryEl = document.getElementById('account-profile-summary');
   const addrEl = document.getElementById('account-user-address');
 
   if (state.currentUser && state.currentUser.phone) {
     if (nameEl) nameEl.textContent = state.currentUser.name || 'Valued Customer';
     if (phoneEl) phoneEl.textContent = `+91 ${state.currentUser.phone}`;
+    if (emailEl) {
+      if (state.currentUser.email) {
+        emailEl.textContent = `✉️ ${state.currentUser.email}`;
+        emailEl.classList.remove('hidden');
+      } else {
+        emailEl.textContent = '';
+        emailEl.classList.add('hidden');
+      }
+    }
+    if (summaryEl) {
+      summaryEl.textContent = state.currentUser.email
+        ? `${state.currentUser.name || ''} • ${state.currentUser.email}`
+        : `${state.currentUser.name || 'Add email ID'} • +91 ${state.currentUser.phone}`;
+    }
     if (addrEl && state.currentUser.address) {
       addrEl.textContent = `${state.currentUser.address.flat || ''}, ${state.currentUser.address.street || ''}`;
     }
   } else if (state.deliveryAddress && state.deliveryAddress.phone) {
     if (nameEl) nameEl.textContent = state.deliveryAddress.name || 'Customer Account';
     if (phoneEl) phoneEl.textContent = `+91 ${state.deliveryAddress.phone}`;
+    if (emailEl) emailEl.classList.add('hidden');
     if (addrEl && state.deliveryAddress.flat) {
       addrEl.textContent = `${state.deliveryAddress.flat}, ${state.deliveryAddress.street || ''}`;
     }
   } else {
     if (nameEl) nameEl.textContent = 'Welcome Guest';
     if (phoneEl) phoneEl.textContent = 'Tap to log in or add address';
+    if (emailEl) emailEl.classList.add('hidden');
     if (addrEl) addrEl.textContent = 'No delivery address selected';
   }
 
@@ -4525,6 +4543,172 @@ function closeAccountDrawer() {
   setTimeout(() => {
     drawer.classList.add('hidden');
   }, 300);
+}
+
+function openEditProfileModal() {
+  const modal = document.getElementById('edit-profile-modal');
+  if (!modal) return;
+  const user = state.currentUser || {};
+  const addr = state.deliveryAddress || {};
+
+  const nameEl = document.getElementById('edit-prof-name');
+  const phoneEl = document.getElementById('edit-prof-phone');
+  const emailEl = document.getElementById('edit-prof-email');
+
+  const rawPhone = String(user.phone || addr.phone || '').replace(/\D/g, '').slice(-10);
+  if (nameEl) nameEl.value = (user.name && user.name !== 'Valued Customer') ? user.name : (addr.name || user.name || '');
+  if (phoneEl) phoneEl.value = rawPhone;
+  if (emailEl) emailEl.value = user.email || '';
+
+  modal.classList.remove('hidden');
+  setTimeout(() => nameEl?.focus(), 80);
+}
+
+function closeEditProfileModal() {
+  const modal = document.getElementById('edit-profile-modal');
+  if (modal) modal.classList.add('hidden');
+}
+
+async function saveCustomerEditProfile(event) {
+  if (event) event.preventDefault();
+  const nameEl = document.getElementById('edit-prof-name');
+  const phoneEl = document.getElementById('edit-prof-phone');
+  const emailEl = document.getElementById('edit-prof-email');
+  const saveBtn = document.getElementById('btn-save-edit-profile');
+
+  const newName = (nameEl?.value || '').trim();
+  const newPhone = String(phoneEl?.value || '').replace(/\D/g, '').slice(-10);
+  const newEmail = (emailEl?.value || '').trim();
+
+  if (!newName) {
+    alert("Please enter your full name.");
+    nameEl?.focus();
+    return;
+  }
+  if (newPhone.length !== 10) {
+    alert("Please enter a valid 10-digit contact number.");
+    phoneEl?.focus();
+    return;
+  }
+  if (newEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
+    alert("Please enter a valid email address.");
+    emailEl?.focus();
+    return;
+  }
+
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.textContent = '⏳ Saving...';
+  }
+
+  const oldPhone = String(state.currentUser?.phone || '').replace(/\D/g, '').slice(-10);
+  const baseUser = state.currentUser || {};
+
+  const updatedUser = {
+    ...baseUser,
+    id: 'usr_' + newPhone,
+    name: newName,
+    phone: newPhone,
+    email: newEmail,
+    updatedAt: new Date().toISOString()
+  };
+
+  // Sync name/phone on default delivery address if it belongs to self (not Friend order)
+  if (state.deliveryAddress && !state.deliveryAddress.isFriendOrder) {
+    state.deliveryAddress.name = newName;
+    state.deliveryAddress.phone = newPhone;
+    state.deliveryAddress.receiverName = newName;
+    state.deliveryAddress.receiverPhone = newPhone;
+    try { localStorage.setItem('Rasoee_address', JSON.stringify(state.deliveryAddress)); } catch (e) {}
+  }
+
+  if (Array.isArray(updatedUser.savedAddresses)) {
+    updatedUser.savedAddresses = updatedUser.savedAddresses.map(a => {
+      if (!a || a.isFriendOrder) return a;
+      if (a.isDefault || !a.receiverPhone || String(a.receiverPhone).replace(/\D/g, '').slice(-10) === oldPhone) {
+        return { ...a, receiverName: newName, receiverPhone: newPhone };
+      }
+      return a;
+    });
+  }
+
+  state.currentUser = updatedUser;
+  try { localStorage.setItem('Rasoee_current_user', JSON.stringify(updatedUser)); } catch (e) {}
+
+  // Update Rasoee_users directory cleanly without creating duplicate phone entries
+  try {
+    let users = JSON.parse(localStorage.getItem('Rasoee_users') || '[]');
+    if (!Array.isArray(users)) users = [];
+    let carriedStats = { orderCount: 0, totalSpend: 0 };
+    if (oldPhone && oldPhone !== newPhone) {
+      const oldEntry = users.find(u => String(u?.phone || '').replace(/\D/g, '').slice(-10) === oldPhone);
+      if (oldEntry) {
+        carriedStats.orderCount = oldEntry.orderCount || 0;
+        carriedStats.totalSpend = oldEntry.totalSpend || 0;
+      }
+      users = users.filter(u => String(u?.phone || '').replace(/\D/g, '').slice(-10) !== oldPhone);
+    }
+    const existingIdx = users.findIndex(u => String(u?.phone || '').replace(/\D/g, '').slice(-10) === newPhone);
+    if (existingIdx >= 0) {
+      users[existingIdx] = {
+        ...users[existingIdx],
+        ...updatedUser,
+        orderCount: Math.max(users[existingIdx].orderCount || 0, carriedStats.orderCount),
+        totalSpend: Math.max(users[existingIdx].totalSpend || 0, carriedStats.totalSpend)
+      };
+    } else {
+      users.push({ ...updatedUser, ...carriedStats });
+    }
+    if (typeof deduplicateUsers === 'function') users = deduplicateUsers(users);
+    localStorage.setItem('Rasoee_users', JSON.stringify(users));
+  } catch (e) {}
+
+  // Migrate cart & sync customer profile to Firebase RTDB
+  if (oldPhone && oldPhone !== newPhone && state.cart && Object.keys(state.cart).length > 0 && typeof syncCartToCloud === 'function') {
+    syncCartToCloud(newPhone, state.cart).catch(() => {});
+  }
+  let cloudOk = true;
+  if (typeof syncCustomerToCloud === 'function') {
+    try {
+      cloudOk = await syncCustomerToCloud(updatedUser);
+    } catch (e) {
+      cloudOk = false;
+    }
+  }
+
+  if (saveBtn) {
+    saveBtn.disabled = false;
+    saveBtn.textContent = '💾 Save Changes';
+  }
+
+  updateHeaderUserUI();
+  renderSelectedAddressInDrawer();
+  closeEditProfileModal();
+
+  // Refresh Account Drawer UI cleanly
+  const nameOut = document.getElementById('account-user-name');
+  const phoneOut = document.getElementById('account-user-phone');
+  const emailOut = document.getElementById('account-user-email');
+  const summaryOut = document.getElementById('account-profile-summary');
+  if (nameOut) nameOut.textContent = newName;
+  if (phoneOut) phoneOut.textContent = `+91 ${newPhone}`;
+  if (emailOut) {
+    if (newEmail) {
+      emailOut.textContent = `✉️ ${newEmail}`;
+      emailOut.classList.remove('hidden');
+    } else {
+      emailOut.textContent = '';
+      emailOut.classList.add('hidden');
+    }
+  }
+  if (summaryOut) {
+    summaryOut.textContent = newEmail ? `${newName} • ${newEmail}` : `${newName} • +91 ${newPhone}`;
+  }
+  if (typeof renderAccountOrders === 'function') renderAccountOrders();
+
+  if (typeof showNotificationToast === 'function') {
+    showNotificationToast(cloudOk ? '✅ Profile updated & synced!' : '✅ Profile saved locally!');
+  }
 }
 
 function openCustomerProfileSettingsDrawer() {

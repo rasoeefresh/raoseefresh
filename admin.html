@@ -2389,7 +2389,7 @@
   </div> <!-- End #admin-app-container -->
 
   <!-- Scripts -->
-  <script src="store-config.js?v=21"></script>
+  <script src="store-config.js?v=23"></script>
   <script src="sms-service.js"></script>
   <script src="products.js"></script>
   <script>
@@ -2984,7 +2984,9 @@
           });
 
           ordersList = Array.from(orderMap.values()).sort((a, b) => new Date(b.timestamp || 0) - new Date(a.timestamp || 0));
-          localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
+          try {
+            localStorage.setItem('Rasoee_orders', JSON.stringify(ordersList));
+          } catch (e) {}
           updateKpis();
           renderAllOrders();
 
@@ -3038,26 +3040,38 @@
 
     // Update KPIs
     function updateKpis() {
-      const totalProds = productsList.length;
-      const inStock = productsList.filter(p => p.inStock !== false).length;
-      const totalRev = Math.round((ordersList.reduce((sum, o) => sum + (Number(o.total) || 0), 0) + Number.EPSILON) * 100) / 100;
+      const validProds = Array.isArray(productsList) ? productsList.filter(Boolean) : [];
+      const validCats = Array.isArray(categoriesList) ? categoriesList.filter(Boolean) : [];
+      const validOrders = Array.isArray(ordersList) ? ordersList.filter(Boolean) : [];
 
-      document.getElementById('kpi-total-products').textContent = totalProds;
-      document.getElementById('kpi-in-stock-products').textContent = `${inStock} In Stock (${totalProds - inStock} Out of Stock)`;
-      document.getElementById('kpi-total-categories').textContent = categoriesList.filter(c => c.enabled !== false).length;
-      document.getElementById('kpi-total-orders').textContent = ordersList.length;
-      document.getElementById('kpi-total-revenue').textContent = `₹${totalRev.toLocaleString()} Processed`;
-      document.getElementById('tab-orders-badge').textContent = ordersList.length;
+      const totalProds = validProds.length;
+      const inStock = validProds.filter(p => p.inStock !== false).length;
+      const totalRev = Math.round((validOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0) + Number.EPSILON) * 100) / 100;
+
+      const elTotProds = document.getElementById('kpi-total-products');
+      if (elTotProds) elTotProds.textContent = totalProds;
+      const elInStock = document.getElementById('kpi-in-stock-products');
+      if (elInStock) elInStock.textContent = `${inStock} In Stock (${totalProds - inStock} Out of Stock)`;
+      const elTotCats = document.getElementById('kpi-total-categories');
+      if (elTotCats) elTotCats.textContent = validCats.filter(c => c.enabled !== false).length;
+      const elTotOrders = document.getElementById('kpi-total-orders');
+      if (elTotOrders) elTotOrders.textContent = validOrders.length;
+      const elTotRev = document.getElementById('kpi-total-revenue');
+      if (elTotRev) elTotRev.textContent = `₹${totalRev.toLocaleString()} Processed`;
+      const elTabBadge = document.getElementById('tab-orders-badge');
+      if (elTabBadge) elTabBadge.textContent = validOrders.length;
 
       // Status pill
       const statusPill = document.getElementById('admin-status-pill');
       const statusText = document.getElementById('admin-status-text');
-      if (currentConfig.isStoreOpen !== false) {
-        statusPill.className = "hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border border-green-200 bg-green-50 text-green-800";
-        statusText.textContent = "Store Open (Live)";
-      } else {
-        statusPill.className = "hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border border-red-200 bg-red-50 text-red-800";
-        statusText.textContent = "Store Paused (Rush)";
+      if (statusPill && statusText) {
+        if (currentConfig.isStoreOpen !== false) {
+          statusPill.className = "hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border border-green-200 bg-green-50 text-green-800";
+          statusText.textContent = "Store Open (Live)";
+        } else {
+          statusPill.className = "hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-bold border border-red-200 bg-red-50 text-red-800";
+          statusText.textContent = "Store Paused (Rush)";
+        }
       }
 
       // Populate Category dropdowns in filters and modals
@@ -4374,6 +4388,12 @@
       if (elDel) elDel.textContent = countDelivered;
       if (elCanc) elCanc.textContent = countCancelled;
 
+      // Keep top nav tab badge and overview KPI synced with actual orders count
+      const tabBadge = document.getElementById('tab-orders-badge');
+      if (tabBadge) tabBadge.textContent = countAll;
+      const kpiOrders = document.getElementById('kpi-total-orders');
+      if (kpiOrders) kpiOrders.textContent = countAll;
+
       if (ordersList.length === 0) {
         if (tbody) {
           tbody.innerHTML = '<tr><td colspan="8" class="p-8 text-center text-gray-500 font-medium">No customer orders recorded yet. Live orders from storefront will appear here automatically.</td></tr>';
@@ -4949,7 +4969,7 @@
 
       if (filterQuery) {
         const q = filterQuery.toLowerCase();
-        list = list.filter(c => (c.name && c.name.toLowerCase().includes(q)) || (c.phone && c.phone.includes(q)));
+        list = list.filter(c => (c.name && c.name.toLowerCase().includes(q)) || (c.phone && c.phone.includes(q)) || (c.email && c.email.toLowerCase().includes(q)));
       }
 
       if (badgeEl) badgeEl.textContent = list.length;
@@ -4973,7 +4993,10 @@
               </div>
               <span class="text-[10px] text-gray-400 font-mono">ID: ${c.id || 'N/A'}</span>
             </td>
-            <td class="p-3 font-semibold text-gray-800 font-mono">${c.phone ? '+91 ' + c.phone : 'N/A'}</td>
+            <td class="p-3 font-semibold text-gray-800 font-mono">
+              <div>${c.phone ? '+91 ' + c.phone : 'N/A'}</div>
+              ${c.email ? `<div class="text-[10px] text-gray-500 font-sans truncate max-w-[160px]" title="${escapeHtml(c.email)}">✉️ ${escapeHtml(c.email)}</div>` : ''}
+            </td>
             <td class="p-3 max-w-[180px] truncate text-gray-600" title="${escapeHtml(addrStr)}">${escapeHtml(addrStr)}</td>
             <td class="p-3 text-center font-bold text-gray-900">
               <span class="bg-gray-100 text-gray-800 px-2 py-0.5 rounded-full text-[11px]">${c.orderCount || 1} orders</span>
